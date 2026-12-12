@@ -4,8 +4,10 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * Resident entry point (Phase 0 boot, hardware check, and overlay test).
+ * Resident entry point: hardware checks, UCI REU auto-loader, IRQ setup,
+ * and overlay dispatch.
  */
+#include "hal/c64_io.h"
 #include "hal/overlay.h"
 #include "hal/vicx.h"
 
@@ -13,8 +15,8 @@
 
 static const char REU_SIG[17] = "OPENTYRIAN-VX01!";
 
-/* Overlay entry symbol (linked at $014000, executed at $4000 after ovl_load) */
 extern uint8_t ovl_menu_boot_test(void);
+extern void    ovl_play_e1l1_bench(void);
 
 static void halt_msg(const char *line1, const char *line2)
 {
@@ -30,7 +32,7 @@ static void halt_msg(const char *line1, const char *line2)
 int main(void)
 {
     c64_cls(0, 1);
-    c64_print(2, 1, "OPENTYRIAN VIC-X BOOT");
+    c64_print(2, 1, "OPENTYRIAN VIC-X");
 
     if (!vicx_detect())
         halt_msg("VIC-X HARDWARE NOT DETECTED", "RUN ON VIC-X CORE OR VICE -VICX");
@@ -44,21 +46,21 @@ int main(void)
 
     c64u_turbo_enable();
 
+    /* If REU image is not already loaded, attempt automatic UCI load on C64 Ultimate */
     if (!reu_check_sig(REU_SIG))
-        halt_msg("OPENTYRIAN.REU NOT LOADED", "LOAD 16 MB REU IMAGE AND RESTART");
+    {
+        c64_print(2, 3, "LOADING OPENTYRIAN.REU VIA UCI...");
+        if (!uci_load_reu("opentyrian.reu", REU_SIG))
+            halt_msg("OPENTYRIAN.REU NOT LOADED", "ENABLE UCI OR PRELOAD 16 MB REU");
+    }
 
-    /* Swap OVL_MENU from XRAM into $4000 via REU DMA and run it */
-    if (!ovl_load(OVL_ID_MENU))
-        halt_msg("OVERLAY LOAD FAILED", "CHECK OPENTYRIAN.REU DIRECTORY");
+    /* Unmap KERNAL ($01 = $35), start CIA cycle probes & VIC-X frame IRQ */
+    sys_init();
 
-    uint8_t ok = ovl_menu_boot_test();
-    if (ok != 0x42)
-        halt_msg("OVERLAY RETURN MISMATCH", "CHECK LINKER OVERLAY ADDRESS");
+    /* Launch Phase 2 live E1L1 3-layer parallax + sprite + HUD showcase via OVL_PLAY */
+    if (!ovl_load(OVL_ID_PLAY))
+        halt_msg("OVL_PLAY LOAD FAILED", "CHECK OPENTYRIAN.REU");
 
-    /* Clear boot banner so the 320x200 BITMAP8 picture shines cleanly */
-    c64_cls(0, 1);
-    c64_print(1, 24, "VIC-X + REU + OVL OK");
-
-    for (;;)
-        vicx_wait_vblank();
+    ovl_play_e1l1_bench();
+    return 0;
 }

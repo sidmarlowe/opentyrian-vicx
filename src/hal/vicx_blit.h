@@ -1,0 +1,89 @@
+/*
+ * OpenTyrian for C64 Ultimate / VIC-X
+ * Copyright (C) 2026 [Author]
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * High-speed VIC-X 2D DMA blitter, descriptor list staging, gameplay/menu
+ * video modes, and writable Layer 1 TILE8 HUD helpers.
+ */
+#ifndef HAL_VICX_BLIT_H
+#define HAL_VICX_BLIT_H
+
+#include "hal/vicx.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* Playfield dimensions (exact Tyrian 1:1 viewport) */
+#define PLAY_W             264
+#define PLAY_H             184
+#define PLAY_STRIDE        264u
+#define PLAY_BUF_BYTES     48576u /* 264 * 184 */
+
+/* Gameplay Mode 128 KB VRAM layout */
+#define VRAM_PLAY_BUF0     0x00000UL /* 48,576 B ($00000-$0BDBF) */
+#define VRAM_PLAY_BUF1     0x0BE00UL /* 48,576 B ($0BE00-$17BBF) */
+#define VRAM_HUD_MAP       0x17C00UL /*  4,096 B ($17C00-$18BFF, 64x32x2) */
+#define VRAM_HUD_TILES     0x18C00UL /* 15,488 B ($18C00-$1C87F, 242x64) */
+#define VRAM_DMALIST       0x1C900UL /* 13,568 B ($1C900-$1FDFF, 424 descs) */
+
+/* Menu/Shop Mode 128 KB VRAM layout */
+#define VRAM_MENU_SCREEN   0x00000UL /* 64,000 B ($00000-$0F9FF, 320x200) */
+#define VRAM_MENU_BACKDROP 0x10000UL /* 64,000 B ($10000-$1F9FF, VGAScreen2) */
+#define VRAM_MENU_DMALIST  0x0FA00UL /*  1,536 B (48 descs) */
+
+/* Maximum descriptors staged in C64 RAM ($E000) before automatic mid-frame flush */
+#define DMA_BATCH_MAX      220u
+
+/* Opaque dark-black index used for HUD wells on Layer 1 TILE8 */
+#define HUD_OPAQUE_BLACK   0x01u
+
+/* Runtime Sprite2 bank directory entry in XRAM */
+typedef struct __attribute__((packed)) {
+    uint32_t table_xram;
+    uint16_t count;
+    uint16_t reserved;
+} spr2_bank_info_t;
+
+/* Runtime Sprite1 entry in XRAM */
+typedef struct __attribute__((packed)) {
+    uint32_t xram_addr;
+    uint16_t width;
+    uint16_t height;
+} spr1_info_t;
+
+/* Mode switching */
+void     vicx_mode_menu(void);
+void     vicx_mode_gameplay(uint32_t hud_map_xram, uint32_t hud_tiles_xram);
+void     vicx_menu_copy_backdrop_to_screen(void);
+
+/* Frame & batch lifecycle */
+void     blit_begin_frame(void);
+void     blit_flush(void);
+void     blit_end_frame_flip(void);
+uint16_t blit_last_frame_count(void);
+
+/* Clipped 2D DMA emitters (zero VIC-X register writes per call) */
+void     blit_rect_copy_clip(int16_t x, int16_t y, uint8_t w, uint8_t h,
+                             uint32_t xram_src, uint16_t src_stride);
+void     blit_rect_masked_clip(int16_t x, int16_t y, uint8_t w, uint8_t h,
+                               uint32_t xram_src, uint16_t src_stride);
+void     blit_fill_clip(int16_t x, int16_t y, uint8_t w, uint8_t h, uint8_t color);
+
+/* Tyrian-specific fast blitters */
+void     blit_tile24x28_opaque(int16_t x, int16_t y, uint32_t xram_src);
+void     blit_tile24x28_masked(int16_t x, int16_t y, uint32_t xram_src);
+void     blit_sprite2(int16_t x, int16_t y, uint32_t xram_src);
+void     blit_sprite2x2(int16_t x, int16_t y,
+                        uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br);
+
+/* Layer 1 writable HUD helpers (coordinates in 320x200 screen space) */
+void     hud_put_pixel(uint16_t x, uint16_t y, uint8_t color);
+void     hud_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t color);
+
+/* XRAM directory fetchers */
+void     asset_get_spr2_bank(uint8_t bank_id, spr2_bank_info_t *out);
+uint32_t asset_get_spr2_addr(const spr2_bank_info_t *bank, uint16_t index_1based);
+
+#endif /* HAL_VICX_BLIT_H */

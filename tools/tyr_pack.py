@@ -4,13 +4,13 @@
 """Tyrian 2.1 -> VIC-X 16 MB XRAM (REU) asset converter and packer.
 
 Reads an external directory of freeware Tyrian 2.1 data files (never committed
-to this repository), decodes palettes, 320x200 pictures, 24x28 background tiles,
-variable-size UI/font sprites, and 12x14 Sprite2 sheets into flat 8-bit VIC-X
-DMA-ready bitmaps in XRAM, and emits build/tyr_assets.h + optional PNG previews.
+to this repository), decodes palettes, 320x200 pictures, Layer 1 TILE8 HUD
+from pic #3, 24x28 background tiles, variable-size UI/font sprites, and 12x14
+Sprite2 sheets into flat 8-bit VIC-X DMA-ready bitmaps in XRAM, emits runtime
+XRAM directory tables and build/tyr_assets.h, plus optional PNG previews.
 """
 
 import argparse
-import os
 import struct
 from pathlib import Path
 from PIL import Image
@@ -32,6 +32,9 @@ NEWSH_CHARS = [
 # XRAM base regions (within 16 MB REU)
 XRAM_ASSETS_BASE = 0x040000
 XRAM_LIMIT       = 0xFF0000  # keep last 64 KB clear (signature at $FFFFF0)
+
+SPR1_TABLES_MAX = 7
+SPR1_PER_TABLE  = 151
 
 
 def find_ci(directory: Path, name: str) -> Path:
@@ -100,6 +103,42 @@ def parse_pics(data_dir: Path):
                 di += 1
         pics.append(bytes(out))
     return pics
+
+
+def build_hud_tile8(pic03: bytes):
+    """Convert pic #3 (320x200 gameplay frame) into VIC-X Layer 1 TILE8 data.
+
+    Playfield (cols 0..32, rows 0..22 -> 264x184) uses tile 0 (transparent).
+    Right sidebar (cols 33..39, rows 0..24) and bottom bar (cols 0..32, rows 23..24)
+    receive unique writable tiles 1..241 (242 tiles x 64 B = 15,488 B).
+    Map is 64x32 (W64 | H32 = 4,096 B) so 40 visible columns fit without wrapping.
+    """
+    tile_map = bytearray(64 * 32 * 2)
+    tiles = bytearray(64)  # tile 0: all-zero transparent
+    next_tile = 1
+
+    for row in range(25):
+        for col in range(40):
+            if col < 33 and row < 23:
+                tid = 0
+            else:
+                tid = next_tile
+                next_tile += 1
+                block = bytearray(64)
+                py0 = row * 8
+                px0 = col * 8
+                for y in range(8):
+                    src = (py0 + y) * 320 + px0
+                    row_bytes = pic03[src:src + 8]
+                    # On VIC-X v1 TILE8, index 0 is transparent; remap black HUD wells
+                    # to index 0x01 (near-black in gameplay palette 0) so Layer 0 never
+                    # shows through the opaque sidebar or bottom bar.
+                    block[y * 8:(y + 1) * 8] = bytes(0x01 if b == 0 else b for b in row_bytes)
+                tiles.extend(block)
+            struct.pack_into("<H", tile_map, (row * 64 + col) * 2, tid)
+
+    assert next_tile == 242, f"expected 242 HUD tiles, got {next_tile}"
+    return bytes(tile_map), bytes(tiles)
 
 
 def decode_sprite1(w: int, h: int, rle: bytes) -> bytes:
@@ -210,7 +249,7 @@ def parse_main_shp(data_dir: Path):
 
 
 def parse_shapes_dat(data_dir: Path, ch: str):
-    """Parse shapes<ch>.dat -> list of up to 600 tiles (None if blank, else 672 B 24x28)."""
+    """Parse shapes<ch>.dat -> list of 600 tiles (None if blank, else 672 B 24x28)."""
     raw = find_ci(data_dir, f"shapes{ch}.dat").read_bytes()
     pos = 0
     n = len(raw)
@@ -229,6 +268,62 @@ def parse_shapes_dat(data_dir: Path, ch: str):
     return tiles
 
 
+def parse_level_maps(data_dir: Path, lvl_filename: str, lvl_file_num: int,
+                     shapes_dir: dict, blank_tile_xram: int):
+    """Parse one Tyrian level's mapSh[3][128] and 3 map layers from tyrian?.lvl."""
+    raw = find_ci(data_dir, lvl_filename).read_bytes()
+    lvl_num = struct.unpack_from("<H", raw, 0)[0]
+    lvl_pos = struct.unpack_from(f"<{lvl_num}I", raw, 2)
+    ev_pos = lvl_pos[(lvl_file_num - 1) * 2]
+    map_pos = lvl_pos[(lvl_file_num - 1) * 2 + 1]
+
+    char_map = chr(raw[ev_pos])
+    char_shape = chr(raw[ev_pos + 1]).lower()
+    map_x, map_x2, map_x3 = struct.unpack_from("<HHH", raw, ev_pos + 2)
+
+    pos = map_pos
+    map_sh = []
+    for layer in range(3):
+        slots = struct.unpack_from(">128H", raw, pos)
+        pos += 128 * 2
+        map_sh.append(slots)
+
+    map1 = raw[pos:pos + 300 * 14]
+    pos += 300 * 14
+    map2 = raw[pos:pos + 600 * 14]
+    pos += 600 * 14
+    map3 = raw[pos:pos + 600 * 15]
+
+    tile_table = shapes_dir[char_shape]
+    resolved = bytearray()
+    for layer in range(3):
+        for slot in range(72):
+            tid = map_sh[layer][slot]
+            if tid == 0 or tid > 600:
+                addr = blank_tile_xram if layer == 0 else 0
+            elif layer == 1 and slot == 71:
+                addr = 0
+            elif layer == 2 and slot >= 70:
+                addr = 0
+            else:
+                addr = tile_table[tid - 1]
+                if addr == 0 and layer == 0:
+                    addr = blank_tile_xram
+            resolved.extend(struct.pack("<I", addr))
+
+    return {
+        "char_map": char_map,
+        "char_shape": char_shape,
+        "map_x": map_x,
+        "map_x2": map_x2,
+        "map_x3": map_x3,
+        "tile_xram": bytes(resolved),  # 3 x 72 x 4 = 864 B
+        "map1": map1,
+        "map2": map2,
+        "map3": map3,
+    }
+
+
 def save_preview_png(path: Path, width: int, height: int, pixels: bytes, pal_rgba: bytes):
     img = Image.frombytes("P", (width, height), pixels)
     rgb = bytearray(768)
@@ -244,6 +339,7 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
     """Decode and pack all Tyrian 2.1 graphics & data into the 16 MB REU buffer."""
     pals = parse_palettes(data_dir)
     pics = parse_pics(data_dir)
+    hud_map, hud_tiles = build_hud_tile8(pics[2])  # pic #3 (index 2) is gameplay HUD
     tables, main_sheets = parse_main_shp(data_dir)
 
     cursor = XRAM_ASSETS_BASE
@@ -265,12 +361,17 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
     cursor = align256(cursor)
 
     # 2. Fullscreen 320x200 pictures (13 x 64,000 B = 832,000 B)
-    pic_addrs = []
-    for idx, img in enumerate(pics):
-        pic_addrs.append(alloc(img))
+    pic_addrs = [alloc(img) for img in pics]
     cursor = align256(cursor)
 
-    # 3. Background 24x28 tiles (shapesw/x/y/z/).dat)
+    # 2b. Gameplay HUD Layer 1 TILE8 map (4,096 B) + tile data (15,488 B)
+    hud_map_xram = alloc(hud_map)
+    cursor = align256(cursor)
+    hud_tiles_xram = alloc(hud_tiles)
+    cursor = align256(cursor)
+
+    # 3. Background 24x28 tiles (shapesw/x/y/z/).dat) + blank tile + runtime directory
+    blank_tile_xram = alloc(bytes(672))
     shapes_dir = {}
     total_bg_tiles = 0
     for ch in SHAPES_CHARS:
@@ -285,25 +386,34 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         shapes_dir[ch] = tile_addrs
     cursor = align256(cursor)
 
-    # 4. Main UI/font/weapon Sprite1 tables (0..6)
-    spr1_count = 0
-    spr1_meta = []
-    for t_idx, entries in enumerate(tables):
-        t_meta = []
-        for item in entries:
-            if item is None:
-                t_meta.append((0, 0, 0))
-            else:
-                w, h, pix = item
-                addr = alloc(pix)
-                t_meta.append((w, h, addr))
-                spr1_count += 1
-        spr1_meta.append(t_meta)
+    bg_dir_blob = bytearray()
+    for ch in SHAPES_CHARS:
+        for addr in shapes_dir[ch]:
+            bg_dir_blob.extend(struct.pack("<I", addr))
+    bg_dir_xram = alloc(bytes(bg_dir_blob))
     cursor = align256(cursor)
 
-    # 5. Main Sprite2 sheets (8..12) + all newsh*.shp enemy/explosion/shop/destruct banks
+    # 4. Main UI/font/weapon Sprite1 tables (0..6) + runtime directory
+    spr1_count = 0
+    spr1_dir_blob = bytearray()
+    for t_idx in range(SPR1_TABLES_MAX):
+        entries = tables[t_idx] if t_idx < len(tables) else []
+        for s_idx in range(SPR1_PER_TABLE):
+            if s_idx < len(entries) and entries[s_idx] is not None:
+                w, h, pix = entries[s_idx]
+                addr = alloc(pix)
+                spr1_count += 1
+                spr1_dir_blob.extend(struct.pack("<IHH", addr, w, h))
+            else:
+                spr1_dir_blob.extend(struct.pack("<IHH", 0, 0, 0))
+    cursor = align256(cursor)
+    spr1_dir_xram = alloc(bytes(spr1_dir_blob))
+    cursor = align256(cursor)
+
+    # 5. Main Sprite2 sheets (8..12 -> banks 0..4) + newsh*.shp (banks 5..38) + directory
     spr2_count = 0
-    main_sheet_addrs = []
+    spr2_banks = []
+
     for sheet in main_sheets:
         addrs = []
         for s in sheet:
@@ -312,9 +422,8 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
             else:
                 addrs.append(alloc(s))
                 spr2_count += 1
-        main_sheet_addrs.append(addrs)
+        spr2_banks.append(addrs)
 
-    newsh_addrs = {}
     for ch in NEWSH_CHARS:
         raw = find_ci(data_dir, f"newsh{ch}.shp").read_bytes()
         sheet = decode_sprite2_sheet(raw)
@@ -325,10 +434,30 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
             else:
                 addrs.append(alloc(s))
                 spr2_count += 1
-        newsh_addrs[ch] = addrs
+        spr2_banks.append(addrs)
     cursor = align256(cursor)
 
-    # 6. Structured raw game files (levels, scripts, datacubes, hdt, credits, demos)
+    spr2_top_dir = bytearray()
+    for addrs in spr2_banks:
+        tbl_blob = b"".join(struct.pack("<I", a) for a in addrs)
+        tbl_addr = alloc(tbl_blob)
+        spr2_top_dir.extend(struct.pack("<IHH", tbl_addr, len(addrs), 0))
+    cursor = align256(cursor)
+    spr2_dir_xram = alloc(bytes(spr2_top_dir))
+    cursor = align256(cursor)
+
+    # 6. Pre-parsed Episode 1 Mission 1 ("TYRIAN", lvl_file_num = 5) for Phase 2 test
+    e1l1 = parse_level_maps(data_dir, "tyrian1.lvl", 5, shapes_dir, blank_tile_xram)
+    e1l1_tiles_xram = alloc(e1l1["tile_xram"])
+    cursor = align256(cursor)
+    e1l1_map1_xram = alloc(e1l1["map1"])
+    cursor = align256(cursor)
+    e1l1_map2_xram = alloc(e1l1["map2"])
+    cursor = align256(cursor)
+    e1l1_map3_xram = alloc(e1l1["map3"])
+    cursor = align256(cursor)
+
+    # 7. Structured raw game files (levels, scripts, datacubes, hdt, credits, demos)
     raw_files = [
         "tyrian.hdt", "tyrian.cdt",
         "tyrian1.lvl", "tyrian2.lvl", "tyrian3.lvl", "tyrian4.lvl",
@@ -349,16 +478,43 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         "#ifndef TYR_ASSETS_H",
         "#define TYR_ASSETS_H",
         "",
-        f"#define TYR_PAL_COUNT      {len(pals)}u",
-        f"#define TYR_PAL_BASE_XRAM  0x{pal_base:06X}UL",
-        f"#define TYR_PIC_COUNT      {len(pics)}u",
+        f"#define TYR_PAL_COUNT         {len(pals)}u",
+        f"#define TYR_PAL_BASE_XRAM     0x{pal_base:06X}UL",
+        f"#define TYR_PIC_COUNT         {len(pics)}u",
+        f"#define TYR_HUD_MAP_XRAM      0x{hud_map_xram:06X}UL",
+        f"#define TYR_HUD_MAP_LEN       {len(hud_map)}u",
+        f"#define TYR_HUD_TILES_XRAM    0x{hud_tiles_xram:06X}UL",
+        f"#define TYR_HUD_TILES_LEN     {len(hud_tiles)}u",
+        "",
+        f"#define TYR_BG_DIR_XRAM       0x{bg_dir_xram:06X}UL",
+        f"#define TYR_SPR1_DIR_XRAM     0x{spr1_dir_xram:06X}UL",
+        f"#define TYR_SPR2_DIR_XRAM     0x{spr2_dir_xram:06X}UL",
+        f"#define TYR_SPR2_BANK_COUNT   {len(spr2_banks)}u",
+        "",
+        "/* Sprite2 bank IDs: 0..4 = tyrian.shp sheets 8..12, 5..38 = newsh* */",
+        "#define TYR_BANK_SHOTS1       0u  /* spriteSheet8 */",
+        "#define TYR_BANK_SHIPS        1u  /* spriteSheet9 */",
+        "#define TYR_BANK_POWERUPS     2u  /* spriteSheet10 */",
+        "#define TYR_BANK_COINS        3u  /* spriteSheet11 */",
+        "#define TYR_BANK_SHOTS2       4u  /* spriteSheet12 */",
+        "#define TYR_BANK_EXPLOSIONS   11u /* newsh6.shp */",
+        "#define TYR_BANK_NEWSH_BASE   5u",
+        "",
+        "/* Pre-parsed E1L1 map for HAL scrolling verification */",
+        f"#define TYR_E1L1_TILES_XRAM   0x{e1l1_tiles_xram:06X}UL",
+        f"#define TYR_E1L1_MAP1_XRAM    0x{e1l1_map1_xram:06X}UL",
+        f"#define TYR_E1L1_MAP2_XRAM    0x{e1l1_map2_xram:06X}UL",
+        f"#define TYR_E1L1_MAP3_XRAM    0x{e1l1_map3_xram:06X}UL",
+        f"#define TYR_E1L1_MAPX         {e1l1['map_x']}u",
+        f"#define TYR_E1L1_MAPX2        {e1l1['map_x2']}u",
+        f"#define TYR_E1L1_MAPX3        {e1l1['map_x3']}u",
         "",
         "/* Picture XRAM addresses (1-based Tyrian pic ID -> index id-1) */",
     ]
     for i, a in enumerate(pic_addrs):
         pidx = PCX_PAL[i] if i < len(PCX_PAL) else 0
-        lines.append(f"#define TYR_PIC_{i + 1:02d}_XRAM   0x{a:06X}UL")
-        lines.append(f"#define TYR_PIC_{i + 1:02d}_PAL    {pidx}u")
+        lines.append(f"#define TYR_PIC_{i + 1:02d}_XRAM      0x{a:06X}UL")
+        lines.append(f"#define TYR_PIC_{i + 1:02d}_PAL       {pidx}u")
     lines.append("")
     lines.append("/* Raw structured data files in XRAM */")
     for fname, (addr, length) in raw_dir.items():
@@ -366,13 +522,13 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         lines.append(f"#define TYR_FILE_{sym}_XRAM  0x{addr:06X}UL")
         lines.append(f"#define TYR_FILE_{sym}_LEN   {length}UL")
     lines.append("")
-    lines.append(f"#define TYR_ASSETS_END_XRAM 0x{cursor:06X}UL")
+    lines.append(f"#define TYR_ASSETS_END_XRAM   0x{cursor:06X}UL")
     lines.append("#endif /* TYR_ASSETS_H */")
     hdr.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
     print(
-        f"  tyr_pack: {len(pals)} palettes, {len(pics)} pics, {total_bg_tiles} bg tiles, "
-        f"{spr1_count} spr1, {spr2_count} spr2, {len(raw_files)} data files -> "
+        f"  tyr_pack: {len(pals)} palettes, {len(pics)} pics, HUD (242 tiles), {total_bg_tiles} bg tiles, "
+        f"{spr1_count} spr1, {spr2_count} spr2 ({len(spr2_banks)} banks), {len(raw_files)} data files -> "
         f"{(cursor - XRAM_ASSETS_BASE) / (1024 * 1024):.2f} MB XRAM "
         f"(ends at ${cursor:06X})"
     )
@@ -383,15 +539,6 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         for i, img in enumerate(pics):
             pidx = PCX_PAL[i] if i < len(PCX_PAL) else 0
             save_preview_png(prev / f"pic_{i + 1:02d}.png", 320, 200, img, pals[pidx])
-        # Contact sheet of first 64 non-blank tiles from shapesz.dat
-        tiles_z = [t for t in parse_shapes_dat(data_dir, "z") if t is not None][:64]
-        sheet = bytearray((8 * 24) * (8 * 28))
-        for idx, t in enumerate(tiles_z):
-            gx, gy = (idx % 8) * 24, (idx // 8) * 28
-            for row in range(28):
-                dst = (gy + row) * (8 * 24) + gx
-                sheet[dst:dst + 24] = t[row * 24:(row + 1) * 24]
-        save_preview_png(prev / "tiles_z_sample.png", 8 * 24, 8 * 28, bytes(sheet), pals[0])
 
     return cursor
 

@@ -110,9 +110,13 @@ def build_code(mos_bin: Path):
 
     sources = [
         SRC / "hal" / "vicx_hal.S",
+        SRC / "hal" / "c64_irq.S",
         SRC / "hal" / "vicx_hal.c",
+        SRC / "hal" / "c64_io.c",
+        SRC / "hal" / "vicx_blit.c",
         SRC / "main.c",
         SRC / "ovl_menu.c",
+        SRC / "ovl_play.c",
     ]
 
     prg = BUILD / "opentyrian.prg"
