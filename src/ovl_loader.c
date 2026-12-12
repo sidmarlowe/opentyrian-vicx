@@ -68,6 +68,43 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
     g_state.difficulty = 2u; /* Normal */
     g_state.lvl       = lv;
 
+    /* Load this level's 3x72 resolved background tile XRAM addresses (864 B),
+     * then classify BG2 & BG3 tiles using g_enemies as a 672-byte scratch buffer:
+     *   bit 31 = 100% opaque (use VICX_DMA_COPY & occlude covered BG1 tiles)
+     *   addr=0 = 100% transparent (skip blitting completely) */
+    reu_read(g_bg_tiles, lv.tiles_xram, sizeof(g_bg_tiles));
+    memset(g_bg2_opaque, 0, sizeof(g_bg2_opaque));
+    {
+        uint8_t *scratch = (uint8_t *)g_enemies;
+        for (uint8_t layer = 1u; layer <= 2u; ++layer)
+        {
+            for (uint8_t slot = 0; slot < 72u; ++slot)
+            {
+                uint32_t addr = g_bg_tiles[layer][slot];
+                if (addr == 0)
+                    continue;
+                reu_read(scratch, addr, 672u);
+                bool has_zero = false;
+                bool has_nonzero = false;
+                for (uint16_t k = 0; k < 672u; ++k)
+                {
+                    if (scratch[k] == 0u) has_zero = true;
+                    else                  has_nonzero = true;
+                    if (has_zero && has_nonzero)
+                        break;
+                }
+                if (!has_nonzero)
+                    g_bg_tiles[layer][slot] = 0u;
+                else if (!has_zero)
+                {
+                    g_bg_tiles[layer][slot] = addr | 0x80000000UL;
+                    if (layer == 1u)
+                        g_bg2_opaque[slot] = 1u;
+                }
+            }
+        }
+    }
+
     /* Reset entity pools */
     memset(g_enemy_avail, 1, sizeof(g_enemy_avail)); /* 1 = slot available (OpenTyrian convention) */
     memset(g_enemies, 0, sizeof(g_enemies));
@@ -89,9 +126,6 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
         g_state.enemy_banks[i].table_xram = 0;
         g_state.enemy_banks[i].count = 0;
     }
-
-    /* Load this level's 3x72 resolved background tile XRAM addresses (864 B) */
-    reu_read(g_bg_tiles, lv.tiles_xram, sizeof(g_bg_tiles));
 
     /* Initialize scroll positions (Tyrian starts at bottom of maps and scrolls up!) */
     g_state.cur_loc       = 0;

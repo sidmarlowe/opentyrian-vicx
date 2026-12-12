@@ -26,6 +26,7 @@ extern tyr_explosion_t  g_explosions[TYR_MAX_EXPLOSIONS];
 
 /* Staging-area buffers ($E000-$FFF0, shared with DMA staging) */
 extern uint32_t         g_bg_tiles[3][72];
+extern uint8_t          g_bg2_opaque[72];
 extern uint8_t          g_map1_strip[9][14];
 extern uint8_t          g_map2_strip[9][14];
 extern uint8_t          g_map3_strip[9][15];

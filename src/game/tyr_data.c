@@ -27,6 +27,7 @@ tyr_explosion_t  g_explosions[TYR_MAX_EXPLOSIONS];
 
 /* Staging-area tables ($E000-$FFF0, right after dma_stage[193]) */
 __attribute__((section(".staging"))) uint32_t    g_bg_tiles[3][72];
+__attribute__((section(".staging"))) uint8_t     g_bg2_opaque[72];
 __attribute__((section(".staging"))) uint8_t     g_map1_strip[9][14];
 __attribute__((section(".staging"))) uint8_t     g_map2_strip[9][14];
 __attribute__((section(".staging"))) uint8_t     g_map3_strip[9][15];
@@ -60,46 +61,43 @@ void tyr_get_level_entry(uint8_t episode, uint8_t lvl_num, tyr_level_dir_entry_t
     reu_read(out, TYR_LEVEL_DIR_XRAM + idx * sizeof(*out), sizeof(*out));
 }
 
+__attribute__((noinline))
+static void read_db_rec(void *out, uint32_t db0, uint32_t db1,
+                        uint16_t id, uint16_t max_id, uint8_t fallback_id, uint8_t sz)
+{
+    if (id > max_id) id = fallback_id;
+    uint32_t base = use_ep4_db() ? db1 : db0;
+    reu_read(out, base + (uint32_t)id * sz, sz);
+}
+
 void tyr_get_weapon(uint16_t id, tyr_weapon_t *out)
 {
-    if (id > 780u) id = 0u;
-    uint32_t base = use_ep4_db() ? TYR_DB1_WEAPONS_XRAM : TYR_DB0_WEAPONS_XRAM;
-    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+    read_db_rec(out, TYR_DB0_WEAPONS_XRAM, TYR_DB1_WEAPONS_XRAM, id, 780u, 0u, sizeof(*out));
 }
 
 void tyr_get_weapon_port(uint8_t id, tyr_weapon_port_t *out)
 {
-    if (id > 42u) id = 0u;
-    uint32_t base = use_ep4_db() ? TYR_DB1_PORTS_XRAM : TYR_DB0_PORTS_XRAM;
-    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+    read_db_rec(out, TYR_DB0_PORTS_XRAM, TYR_DB1_PORTS_XRAM, id, 42u, 0u, sizeof(*out));
 }
 
 void tyr_get_ship(uint8_t id, tyr_ship_t *out)
 {
-    if (id > 13u) id = 1u;
-    uint32_t base = use_ep4_db() ? TYR_DB1_SHIPS_XRAM : TYR_DB0_SHIPS_XRAM;
-    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+    read_db_rec(out, TYR_DB0_SHIPS_XRAM, TYR_DB1_SHIPS_XRAM, id, 13u, 1u, sizeof(*out));
 }
 
 void tyr_get_shield(uint8_t id, tyr_shield_t *out)
 {
-    if (id > 10u) id = 1u;
-    uint32_t base = use_ep4_db() ? TYR_DB1_SHIELDS_XRAM : TYR_DB0_SHIELDS_XRAM;
-    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+    read_db_rec(out, TYR_DB0_SHIELDS_XRAM, TYR_DB1_SHIELDS_XRAM, id, 10u, 1u, sizeof(*out));
 }
 
 void tyr_get_power(uint8_t id, tyr_power_t *out)
 {
-    if (id > 6u) id = 1u;
-    uint32_t base = use_ep4_db() ? TYR_DB1_POWER_XRAM : TYR_DB0_POWER_XRAM;
-    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+    read_db_rec(out, TYR_DB0_POWER_XRAM, TYR_DB1_POWER_XRAM, id, 6u, 1u, sizeof(*out));
 }
 
 void tyr_get_option(uint8_t id, tyr_option_t *out)
 {
-    if (id > 30u) id = 0u;
-    uint32_t base = use_ep4_db() ? TYR_DB1_OPTIONS_XRAM : TYR_DB0_OPTIONS_XRAM;
-    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+    read_db_rec(out, TYR_DB0_OPTIONS_XRAM, TYR_DB1_OPTIONS_XRAM, id, 30u, 0u, sizeof(*out));
 }
 
 void tyr_get_mission(uint8_t episode, uint8_t mission_idx, tyr_mission_t *out)

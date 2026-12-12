@@ -110,6 +110,7 @@ void     tyr_draw_u32(int16_t x, int16_t y, uint8_t font, uint8_t style, uint32_
 /* Layer 1 writable HUD helpers (coordinates in 320x200 screen space) */
 void     hud_put_pixel(uint16_t x, uint16_t y, uint8_t color);
 void     hud_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t color);
+void     hud_draw_vbar(uint16_t x, uint16_t bottom_y, uint8_t val, uint8_t max_val, uint8_t col_base);
 void     hud_update_fps(void);
 
 /* XRAM directory fetchers */

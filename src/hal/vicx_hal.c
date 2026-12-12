@@ -38,32 +38,31 @@ void vicx_dma_submit(uint8_t desc_idx, const vicx_dma_desc_t *desc)
     VICX_DMA_CMD = desc_idx;
 }
 
-void vicx_dma_copy_xram_to_vram(uint32_t xram_src, uint32_t vram_dst, uint16_t len)
+__attribute__((noinline))
+static void vicx_dma_run0(uint8_t op, uint8_t flags, uint32_t src, uint32_t dst,
+                          uint16_t len, uint8_t fill)
 {
     vicx_dma_desc_t d;
     memset(&d, 0, sizeof(d));
-    d.op    = VICX_DMA_COPY;
-    d.flags = VICX_DMA_SRC_XRAM | VICX_DMA_DST_VRAM;
-    d.src   = xram_src;
-    d.dst   = vram_dst;
+    d.op    = op;
+    d.flags = flags;
+    d.src   = src;
+    d.dst   = dst;
     d.len   = len;
+    d.fill  = fill;
     d.next  = VICX_DMA_NONE;
     vicx_dma_submit(0, &d);
     vicx_dma_wait();
 }
 
+void vicx_dma_copy_xram_to_vram(uint32_t xram_src, uint32_t vram_dst, uint16_t len)
+{
+    vicx_dma_run0(VICX_DMA_COPY, VICX_DMA_SRC_XRAM | VICX_DMA_DST_VRAM, xram_src, vram_dst, len, 0);
+}
+
 void vicx_dma_fill_vram(uint32_t vram_dst, uint16_t len, uint8_t value)
 {
-    vicx_dma_desc_t d;
-    memset(&d, 0, sizeof(d));
-    d.op    = VICX_DMA_FILL;
-    d.flags = VICX_DMA_DST_VRAM;
-    d.dst   = vram_dst;
-    d.len   = len;
-    d.fill  = value;
-    d.next  = VICX_DMA_NONE;
-    vicx_dma_submit(0, &d);
-    vicx_dma_wait();
+    vicx_dma_run0(VICX_DMA_FILL, VICX_DMA_DST_VRAM, 0, vram_dst, len, value);
 }
 
 void vicx_set_layer0_bitmap8(uint32_t vram_base, uint16_t stride)
@@ -100,6 +99,9 @@ void vicx_load_palette_xram(uint32_t xram_addr)
 
 void reu_read(void *c64_dst, uint32_t xram_src, uint16_t len)
 {
+    /* Wait inline (2 instructions, zero register spills) before REU DMA */
+    while (VICX_DMA_CMD & VICX_DMA_BUSY)
+        ;
     uint16_t dst = (uint16_t)c64_dst;
     REU_C64_LO   = (uint8_t)(dst & 0xFFu);
     REU_C64_HI   = (uint8_t)(dst >> 8);
@@ -114,6 +116,8 @@ void reu_read(void *c64_dst, uint32_t xram_src, uint16_t len)
 
 void reu_write(uint32_t xram_dst, const void *c64_src, uint16_t len)
 {
+    while (VICX_DMA_CMD & VICX_DMA_BUSY)
+        ;
     uint16_t src = (uint16_t)c64_src;
     REU_C64_LO   = (uint8_t)(src & 0xFFu);
     REU_C64_HI   = (uint8_t)(src >> 8);

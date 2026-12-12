@@ -82,23 +82,75 @@ SEC_OVL_PLAY static void fetch_map_strips(void)
     fetch_strip(&g_map3_strip[0][0], g_state.lvl.map3_xram, g_state.map_y3, 600u, 15u, &map3_cached_row);
 }
 
+/* Precomputed per-frame BG2 occlusion parameters for BG1 (zero division!) */
+static int8_t  occ2_c_ofs;
+static uint8_t occ2_need_c;
+static int8_t  occ2_dy;
+
+/* Check if BG1 tile (r, c) is 100% covered by opaque BG2 tiles */
 __attribute__((noinline))
-SEC_OVL_PLAY static void draw_bg_layer(uint8_t layer, uint8_t cols, int16_t x_ofs, int16_t y_ofs)
+SEC_OVL_PLAY static bool bg1_is_occluded(uint8_t r, uint8_t c)
 {
-    for (uint8_t r = 0; r < 8u; ++r)
+    if (g_state.bg2_over > 3u)
+        return false;
+    int8_t ra = (occ2_dy < 0) ? (int8_t)(r - 1) : (int8_t)r;
+    int8_t rb = (occ2_dy != 0) ? (int8_t)(ra + 1) : ra;
+    int8_t c2 = (int8_t)(c + occ2_c_ofs);
+    if (ra < 0 || rb >= 8 || c2 < 0 || (uint8_t)(c2 + occ2_need_c) >= 14u)
+        return false;
+    for (uint8_t dc = 0; dc <= occ2_need_c; ++dc)
     {
-        int16_t py = (int16_t)(r * 28) - 28 + y_ofs;
+        uint8_t cc = (uint8_t)(c2 + dc);
+        uint8_t s0 = g_map2_strip[(uint8_t)ra][cc];
+        uint8_t s1 = g_map2_strip[(uint8_t)rb][cc];
+        if (s0 >= 72u || !g_bg2_opaque[s0] || s1 >= 72u || !g_bg2_opaque[s1])
+            return false;
+    }
+    return true;
+}
+
+__attribute__((noinline))
+SEC_OVL_PLAY static void draw_bg_layer(uint8_t layer)
+{
+    uint8_t cols = (layer == 2u) ? 15u : 14u;
+    int16_t x_ofs, y_ofs;
+    if (layer == 0u)
+    {
+        x_ofs = (int16_t)(map_x1_ofs - 72);
+        y_ofs = (int16_t)g_state.back_pos;
+        int8_t dx2  = (int8_t)(map_x1_ofs - map_x2_ofs); /* -24..0 */
+        occ2_c_ofs  = (dx2 < 0) ? -1 : 0;
+        occ2_need_c = (dx2 < 0 && dx2 != -24) ? 1u : 0u;
+        occ2_dy     = (int8_t)g_state.back_pos - (int8_t)g_state.back_pos2;
+    }
+    else if (layer == 1u)
+    {
+        x_ofs = (int16_t)(map_x2_ofs - 72);
+        y_ofs = (int16_t)g_state.back_pos2;
+    }
+    else
+    {
+        x_ofs = (int16_t)(map_x3_ofs - 96);
+        y_ofs = (int16_t)g_state.back_pos3;
+    }
+
+    int16_t py = (int16_t)(y_ofs - 28);
+    for (uint8_t r = 0; r < 8u; ++r, py += 28)
+    {
         if (py >= PLAY_H)
             break;
         if (py + 28 <= 0)
             continue;
 
-        for (uint8_t c = 0; c < cols; ++c)
+        int16_t px = x_ofs;
+        for (uint8_t c = 0; c < cols; ++c, px += 24)
         {
-            int16_t px = (int16_t)(c * 24) + x_ofs;
             if (px >= PLAY_W)
                 break;
             if (px + 24 <= 0)
+                continue;
+
+            if (layer == 0u && bg1_is_occluded(r, c))
                 continue;
 
             uint8_t slot;
@@ -208,18 +260,6 @@ SEC_OVL_PLAY static uint8_t div20_u8(uint8_t v)
     uint8_t q = 0u;
     while (v >= 20u) { v -= 20u; q++; }
     return q;
-}
-
-__attribute__((noinline))
-SEC_OVL_PLAY static void draw_bg2(void)
-{
-    draw_bg_layer(1u, 14u, (int16_t)(map_x2_ofs - 72), (int16_t)g_state.back_pos2);
-}
-
-__attribute__((noinline))
-SEC_OVL_PLAY static void draw_bg3(void)
-{
-    draw_bg_layer(2u, 15u, (int16_t)(map_x3_ofs - 96), (int16_t)g_state.back_pos3);
 }
 
 __attribute__((noinline))
@@ -1289,24 +1329,6 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start,
 
 /* --- HUD Rendering (Layer 1 TILE8 incremental updates) --- */
 
-SEC_OVL_PLAY static void draw_vertical_bar(uint16_t x, uint16_t bottom_y,
-                                           uint8_t val, uint8_t max_val, uint8_t col_base)
-{
-    if (val > 28u) val = 28u;
-    if (max_val > 28u) max_val = 28u;
-    for (uint8_t i = 0; i < 28u; ++i)
-    {
-        uint16_t y = (uint16_t)(bottom_y - (uint16_t)i * 2u);
-        uint8_t c = (i < val) ? (uint8_t)(col_base + 11u) : HUD_OPAQUE_BLACK;
-        hud_fill_rect(x, y, 8u, 1u, c);
-    }
-    if (val < max_val)
-    {
-        uint16_t cap_y = (uint16_t)(bottom_y - (uint16_t)max_val * 2u);
-        hud_fill_rect(x, cap_y, 8u, 1u, (uint8_t)(col_base + 6u));
-    }
-}
-
 SEC_OVL_PLAY static void update_hud(void)
 {
     const tyr_player_t *p = &g_player[0];
@@ -1314,12 +1336,12 @@ SEC_OVL_PLAY static void update_hud(void)
     if (p->shield != hud_last_shield)
     {
         hud_last_shield = p->shield;
-        draw_vertical_bar(270u, 194u, p->shield, p->shield_max, 144u);
+        hud_draw_vbar(270u, 194u, p->shield, p->shield_max, 144u);
     }
     if (p->armor != hud_last_armor)
     {
         hud_last_armor = p->armor;
-        draw_vertical_bar(307u, 194u, p->armor, p->armor_max, 224u);
+        hud_draw_vbar(307u, 194u, p->armor, p->armor_max, 224u);
     }
     if (p->power_level != hud_last_power)
     {
@@ -1563,13 +1585,15 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         g_state.boss_cur_hp = 0u;
 
         /* Layer 1 ground tiles: col c at (c - 3)*24 + map_x1_ofs (locked 1:1 with ground enemies!) */
-        draw_bg_layer(0u, 14u, (int16_t)(map_x1_ofs - 72), (int16_t)g_state.back_pos);
+        draw_bg_layer(0u);
         update_and_draw_stars();
+        /* Start BG1 DMA asynchronously while CPU builds BG2/enemies in parallel */
+        blit_flush();
         probe_mark(0u);
 
         /* Layer 2 (clouds/structures) when behind ground enemies (bg2_over == 0 or 3) */
         if (g_state.bg2_over == 0u || g_state.bg2_over == 3u)
-            draw_bg2();
+            draw_bg_layer(1u);
 
         /* Ground enemies (slots 25..49 & 75..99): locked 1:1 to BG1 X and Y! */
         update_and_draw_enemies(25u, map_x1_ofs, (int8_t)m1_step);
@@ -1577,11 +1601,11 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
 
         /* Layer 2 clouds/structures ABOVE ground enemies (default bg2_over == 1!) */
         if (g_state.bg2_over == 1u)
-            draw_bg2();
+            draw_bg_layer(1u);
 
         /* Layer 3 when bg3_over == 2 (under sky enemies) */
         if (g_state.bg3_over == 2u)
-            draw_bg3();
+            draw_bg_layer(2u);
         probe_mark(1u);
 
         /* Sky enemies (slots 0..24) when !sky_enemy_over_all */
@@ -1590,7 +1614,7 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
 
         /* Layer 3 when bg3_over == 0 (ABOVE sky enemies, BELOW top enemies!) */
         if (g_state.bg3_over == 0u)
-            draw_bg3();
+            draw_bg_layer(2u);
 
         /* Top enemies (slots 50..74) when !top_enemy_over */
         if (!top_enemy_over)
@@ -1620,7 +1644,7 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
 
         /* Layer 3 overhangs ABOVE player (bg3_over == 1), then over-top/over-sky enemies */
         if (g_state.bg3_over == 1u)
-            draw_bg3();
+            draw_bg_layer(2u);
         if (top_enemy_over)
             update_and_draw_enemies(50u, map_x3_ofs, (int8_t)m3);
         if (sky_enemy_over_all)
@@ -1631,15 +1655,14 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
 
         /* High clouds ABOVE everything (bg2_over == 2) */
         if (g_state.bg2_over == 2u)
-            draw_bg2();
+            draw_bg_layer(1u);
         probe_mark(2u);
 
-        /* 5. Flush DMA List, Update HUD, Sync to VBlank, then Tear-Free Flip */
+        /* 5. Flush Final DMA List, Update HUD in Parallel, Sync VBlank, Tear-Free Flip */
+        blit_flush();
+        update_hud();
         blit_end_frame_finish();
         probe_mark(3u);
-
-        /* 6. Update Layer 1 HUD Bars */
-        update_hud();
 
         if (g_state.end_level)
         {

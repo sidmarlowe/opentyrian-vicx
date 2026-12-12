@@ -233,14 +233,13 @@ void blit_flush(void)
     VICX_DMA_CMD = 0;
     vicx_dma_wait();
 
-    /* Point VICX_DMALIST ($2085C) at cur_list_vram, run, and wait to completion
-     * so VIC-X XRAM DMA never overlaps subsequent CPU reu_read() calls on real hardware. */
+    /* Point VICX_DMALIST ($2085C) at cur_list_vram and run asynchronously.
+     * reu_read()/reu_write() and blit_end_frame_finish() call vicx_dma_wait(). */
     vicx_p0_set(VICX_DMALIST, VICX_STEP_1);
     VICX_P0_DATA = (uint8_t)(cur_list_vram & 0xFFu);
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 8) & 0xFFu);
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 16) & 0xFFu);
     VICX_DMA_CMD = VICX_DMA_LIST;
-    vicx_dma_wait();
 
     frame_blit_total += dma_count;
     dma_count = 0;
@@ -277,6 +276,15 @@ void blit_end_frame_flip(void)
 uint16_t blit_last_frame_count(void)
 {
     return last_frame_blits;
+}
+
+__attribute__((noinline))
+static uint16_t dst_row_ofs(uint16_t y)
+{
+    /* Fast shift-add for both 264 (playfield: 256+8) and 320 (menu: 256+64) */
+    if (cur_dst_stride == PLAY_STRIDE)
+        return (uint16_t)((y << 8) + (y << 3));
+    return (uint16_t)((y << 8) + (y << 6));
 }
 
 __attribute__((noinline))
@@ -317,11 +325,10 @@ static void emit_2d_blit(uint8_t op, int16_t x, int16_t y, uint16_t w, uint16_t 
     uint32_t src_addr = xram_src + (uint16_t)sx;
     if (sy != 0)
         src_addr += (uint16_t)((uint16_t)sy * src_stride);
-    uint16_t dst_ofs = (uint16_t)((uint16_t)y * cur_dst_stride) + (uint16_t)x;
     d->op      = op;
     d->flags   = VICX_DMA_SRC_XRAM | VICX_DMA_DST_VRAM | VICX_DMA_2D;
     d->src     = src_addr;
-    d->dst     = cur_back_vram + dst_ofs;
+    d->dst     = cur_back_vram + dst_row_ofs((uint16_t)y) + (uint16_t)x;
     d->len     = (uint16_t)cw;
     d->height  = (uint16_t)ch;
     d->sstride = src_stride;
@@ -361,7 +368,7 @@ void blit_fill_clip(int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t color)
     d->op      = VICX_DMA_FILL;
     d->flags   = VICX_DMA_DST_VRAM | VICX_DMA_2D;
     d->src     = 0;
-    d->dst     = cur_back_vram + (uint16_t)((uint16_t)y * cur_dst_stride) + (uint16_t)x;
+    d->dst     = cur_back_vram + dst_row_ofs((uint16_t)y) + (uint16_t)x;
     d->len     = (uint16_t)cw;
     d->height  = (uint16_t)ch;
     d->sstride = 0;
@@ -476,7 +483,9 @@ void blit_tile24x28_opaque(int16_t x, int16_t y, uint32_t xram_src)
 
 void blit_tile24x28_masked(int16_t x, int16_t y, uint32_t xram_src)
 {
-    emit_2d_blit(VICX_DMA_MASKED, x, y, 24u, 28u, xram_src, 24u);
+    /* Bit 31 marks 100%-opaque BG2/BG3 tiles -> faster VICX_DMA_COPY */
+    uint8_t op = ((uint8_t)(xram_src >> 24) >= 0x80u) ? VICX_DMA_COPY : VICX_DMA_MASKED;
+    emit_2d_blit(op, x, y, 24u, 28u, xram_src & 0x00FFFFFFUL, 24u);
 }
 
 void blit_sprite2(int16_t x, int16_t y, uint32_t xram_src)
@@ -549,6 +558,23 @@ void hud_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t color
             }
             px += span;
         }
+    }
+}
+
+void hud_draw_vbar(uint16_t x, uint16_t bottom_y, uint8_t val, uint8_t max_val, uint8_t col_base)
+{
+    if (val > 28u) val = 28u;
+    if (max_val > 28u) max_val = 28u;
+    for (uint8_t i = 0; i < 28u; ++i)
+    {
+        uint16_t y = (uint16_t)(bottom_y - (uint16_t)i * 2u);
+        uint8_t c = (i < val) ? (uint8_t)(col_base + 11u) : HUD_OPAQUE_BLACK;
+        hud_fill_rect(x, y, 8u, 1u, c);
+    }
+    if (val < max_val)
+    {
+        uint16_t cap_y = (uint16_t)(bottom_y - (uint16_t)max_val * 2u);
+        hud_fill_rect(x, cap_y, 8u, 1u, (uint8_t)(col_base + 6u));
     }
 }
 
