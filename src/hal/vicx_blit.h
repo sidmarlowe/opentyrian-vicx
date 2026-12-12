@@ -79,6 +79,8 @@ void     vicx_fade_palette_xram(uint32_t pal_xram, uint8_t steps, bool fade_in);
 /* Frame & batch lifecycle */
 void     blit_begin_frame(void);
 void     blit_flush(void);
+void     blit_end_frame_finish(void);
+void     blit_flip_front(void);
 void     blit_end_frame_flip(void);
 uint16_t blit_last_frame_count(void);
 

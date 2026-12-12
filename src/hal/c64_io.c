@@ -72,8 +72,21 @@ void sys_wait_frame(void)
 void sys_wait_tyrian_tick(void)
 {
     const uint16_t hz = sys_is_pal ? 50u : 60u;
-    while (tick_accum < hz)
+    uint16_t entry_f = irq_frames;
+
+    /* Credit any VBlanks that occurred while rendering the current frame */
+    if (entry_f != last_irq_frame)
     {
+        uint16_t elapsed = (uint16_t)(entry_f - last_irq_frame);
+        last_irq_frame = entry_f;
+        if (elapsed > 4u)
+            elapsed = 4u;
+        tick_accum += (uint16_t)(elapsed * 35u);
+    }
+
+    /* Always wait for a fresh VBlank edge (and until tick_accum >= hz) so
+     * blit_flip_front() always runs inside VBlank with zero screen tearing. */
+    do {
         sid_service();
         uint16_t now = irq_frames;
         if (now == last_irq_frame)
@@ -83,9 +96,11 @@ void sys_wait_tyrian_tick(void)
         if (elapsed > 4u)
             elapsed = 4u;
         tick_accum += (uint16_t)(elapsed * 35u);
-    }
+    } while (last_irq_frame == entry_f || tick_accum < hz);
+
     tick_accum -= hz;
-    sid_service();
+    if (tick_accum >= hz)
+        tick_accum = (uint16_t)(hz - 1u);
 }
 
 void probe_begin(void)

@@ -378,8 +378,8 @@ SEC_OVL_PLAY static uint8_t make_enemy(uint8_t slot_idx, uint16_t edat_id)
     }
     e->explonum   = (uint8_t)(def.explosiontype >> 1);
     e->flags      = ((def.explosiontype & 1u) == 0u) ? ENF_GROUND : 0u;
-    if (e->armorleft == 254u)
-        e->flags |= ENF_SCOREITEM;
+    if (def.dani < 0)
+        e->flags |= ENF_EDAMAGED;
 
     for (uint8_t t = 0; t < 3u; ++t)
     {
@@ -388,10 +388,19 @@ SEC_OVL_PLAY static uint8_t make_enemy(uint8_t slot_idx, uint16_t edat_id)
         e->eshotwait[t] = (uint8_t)(def.freq[t] ? (1u + (tyr_rand16() & 15u)) : 0u);
     }
 
-    if (e->armorleft != 254u && e->armorleft != 255u)
-        g_state.total_enemies++;
-
-    return 0u; /* 0 = active enemy in enemyAvail[] */
+    /* Authentic OpenTyrian armor / scoreitem semantics (tyrian2.c:3982-4045):
+     *   def.armor > 0  -> avail = 0 (254 is real boss HP, 255 is invulnerable)
+     *   def.armor == 0 -> avail = 2, armorleft = 255, scoreitem if value != 0 */
+    if (def.armor > 0u)
+    {
+        if (def.armor != 255u)
+            g_state.total_enemies++;
+        return 0u;
+    }
+    e->armorleft = 255u;
+    if (e->evalue != 0)
+        e->flags |= ENF_SCOREITEM;
+    return 2u;
 }
 
 SEC_OVL_PLAY static int8_t spawn_event_enemy_ofs(uint8_t type_ofs, uint8_t range_start, const tyr_event_t *ev)
@@ -966,7 +975,7 @@ SEC_OVL_PLAY static void update_and_draw_pshots(void)
             if (g_enemy_avail[i] != 0u)
                 continue;
             tyr_enemy_t *e = &g_enemies[i];
-            if (e->armorleft == 254u || e->armorleft == 255u)
+            if (e->armorleft == 255u || (e->flags & ENF_SCOREITEM) != 0u)
                 continue; /* pickup or invulnerable scenery */
 
             /* Playfield screen X matching update_and_draw_enemies: ex + mapoffset - 24 */
@@ -1147,7 +1156,7 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start,
 
     for (uint8_t i = range_start; i < range_end; ++i)
     {
-        if (g_enemy_avail[i] != 0u)
+        if (g_enemy_avail[i] == 1u)
             continue;
 
         tyr_enemy_t *e = &g_enemies[i];
@@ -1624,8 +1633,8 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
             draw_bg2();
         probe_mark(2u);
 
-        /* 5. Flush DMA List & Double-Buffer Flip */
-        blit_end_frame_flip();
+        /* 5. Flush DMA List, Update HUD, Sync to VBlank, then Tear-Free Flip */
+        blit_end_frame_finish();
         probe_mark(3u);
 
         /* 6. Update Layer 1 HUD Bars */
@@ -1639,6 +1648,7 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
 
         frame++;
         sys_wait_tyrian_tick();
+        blit_flip_front();
     }
 
     return 1u; /* Level completed */

@@ -236,16 +236,19 @@ void blit_flush(void)
     dma_count = 0;
 }
 
-void blit_end_frame_flip(void)
+void blit_end_frame_finish(void)
 {
     blit_flush();
     vicx_dma_wait();
     last_frame_blits = frame_blit_total;
+}
 
+void blit_flip_front(void)
+{
     if (!gameplay_active)
         return;
 
-    /* Flip Layer 0 base cleanly to the freshly drawn buffer */
+    /* Flip Layer 0 base cleanly to the freshly drawn buffer (call right at VBlank) */
     vicx_p0_set(VICX_LAYER0 + 2u, VICX_STEP_1);
     VICX_P0_DATA = (uint8_t)(cur_back_vram & 0xFFu);
     VICX_P0_DATA = (uint8_t)((cur_back_vram >> 8) & 0xFFu);
@@ -253,6 +256,12 @@ void blit_end_frame_flip(void)
 
     cur_back_buf ^= 1u;
     cur_back_vram = cur_back_buf ? VRAM_PLAY_BUF1 : VRAM_PLAY_BUF0;
+}
+
+void blit_end_frame_flip(void)
+{
+    blit_end_frame_finish();
+    blit_flip_front();
 }
 
 uint16_t blit_last_frame_count(void)
