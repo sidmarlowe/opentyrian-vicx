@@ -36,7 +36,11 @@ static const uint8_t shapefile_to_bank[34] = TYR_SHAPEFILE_BANKS;
 
 static uint16_t event_win_base = 0xFFFFu;
 static uint16_t cached_edef_id = 0xFFFFu;
-static tyr_enemy_def_t cached_edef;
+static struct {
+    tyr_enemy_def_t def;
+    uint8_t         guard[16];
+} cached_edef_buf;
+#define cached_edef (cached_edef_buf.def)
 
 static uint16_t prng_state = 0xACE1u;
 

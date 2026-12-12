@@ -91,6 +91,7 @@ void vicx_mode_menu(void)
     cur_list_vram = VRAM_MENU_DMALIST;
     cur_batch_max = DMA_MENU_BATCH_MAX;
     dma_count = 0;
+    memset(dma_stage, 0, sizeof(dma_stage));
 
     vicx_set_layer0_bitmap8(VRAM_MENU_SCREEN, 320u);
 
@@ -132,6 +133,7 @@ void vicx_mode_gameplay(uint32_t hud_map_xram, uint32_t hud_tiles_xram)
     cur_list_vram = VRAM_DMALIST;
     cur_batch_max = DMA_BATCH_MAX;
     dma_count = 0;
+    memset(dma_stage, 0, sizeof(dma_stage));
 
     VICX_CTRL = VICX_CTRL_L0 | VICX_CTRL_L1;
 }
@@ -225,12 +227,14 @@ void blit_flush(void)
     VICX_DMA_CMD = 0;
     vicx_dma_wait();
 
-    /* Point VICX_DMALIST ($2085C) at cur_list_vram and run the VRAM list */
+    /* Point VICX_DMALIST ($2085C) at cur_list_vram, run, and wait to completion
+     * so VIC-X XRAM DMA never overlaps subsequent CPU reu_read() calls on real hardware. */
     vicx_p0_set(VICX_DMALIST, VICX_STEP_1);
     VICX_P0_DATA = (uint8_t)(cur_list_vram & 0xFFu);
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 8) & 0xFFu);
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 16) & 0xFFu);
     VICX_DMA_CMD = VICX_DMA_LIST;
+    vicx_dma_wait();
 
     frame_blit_total += dma_count;
     dma_count = 0;
