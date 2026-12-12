@@ -235,6 +235,14 @@ static bool uci_exec(uint8_t patience)
     return (s0 == '0' && s1 == '0');
 }
 
+__attribute__((noinline))
+static void uci_close(void)
+{
+    UCI_CMD = 0x01;
+    UCI_CMD = 0x03; /* CLOSE_FILE */
+    (void)uci_exec(64u);
+}
+
 static bool uci_open_read(const char *filename)
 {
     UCI_CMD = 0x01; /* DOS1 target */
@@ -269,10 +277,7 @@ bool uci_load_reu(const char *filename, const char *expected_sig16)
     UCI_CMD = 0x00; UCI_CMD = 0x00; UCI_CMD = 0x00; UCI_CMD = 0x01;
     bool ok = uci_exec(255u);
 
-    /* Close file regardless */
-    UCI_CMD = 0x01;
-    UCI_CMD = 0x03; /* CLOSE_FILE */
-    (void)uci_exec(64u);
+    uci_close();
 
     if (!ok)
         return false;
@@ -311,9 +316,7 @@ bool uci_save_file(const char *filename, const void *data, uint16_t len)
         rem -= chunk;
     }
 
-    UCI_CMD = 0x01;
-    UCI_CMD = 0x03; /* CLOSE_FILE */
-    (void)uci_exec(64u);
+    uci_close();
     return ok;
 }
 
@@ -364,9 +367,7 @@ bool uci_load_file(const char *filename, void *data, uint16_t len)
     }
 
 fail_close:
-    UCI_CMD = 0x01;
-    UCI_CMD = 0x03; /* CLOSE_FILE */
-    (void)uci_exec(64u);
+    uci_close();
     return got == len;
 }
 

@@ -47,10 +47,13 @@ static void must_ovl(ovl_id_t id)
 }
 
 #if defined(TYR_BOOT_SHOP) || defined(TYR_BOOT_PLAY)
+#ifndef TYR_BOOT_EP
+#define TYR_BOOT_EP 1u
+#endif
 static void init_quick_start(void)
 {
     memset(&g_player[0], 0, sizeof(g_player[0]));
-    g_state.episode     = 1u;
+    g_state.episode     = TYR_BOOT_EP;
     g_state.mission_idx = 0u;
     g_state.difficulty  = 2u;
     g_state.game_mode   = GMODE_STORY;
