@@ -8,9 +8,11 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 Offline Loudness (LDS / OPL2) to C64 SID register-stream converter.
 Parses Tyrian 2.1's `music.mus` (41 songs), runs the authentic 69.5 Hz LDS
-sequencer, samples OPL2 channel state at 50 Hz (PAL SID frame rate), maps the
-9 OPL2 FM channels onto 6 prioritized SID voices (Voices 0-2 on SID1 $D400,
-Voices 3-5 on SID2 $D420), and emits 256-byte page-aligned delta streams.
+sequencer, samples OPL2 channel state at 50 Hz (PAL SID frame rate), detects
+delay/echo channels (routed exclusively to Dual-SID voices 3-5 so Single-SID
+voices 0-2 stay clean), tracks per-channel OPL2 envelope decay, applies
+1-frame lookahead SID hard-restart for crisp note articulation, and emits
+256-byte page-aligned delta streams.
 
 Stream opcodes (per 256-byte page):
   0x00..0x7F : End of frame; wait (byte + 1) ticks at 50 Hz.
@@ -27,11 +29,9 @@ from pathlib import Path
 
 OP_TABLE = (0x00, 0x01, 0x02, 0x08, 0x09, 0x0A, 0x10, 0x11, 0x12)
 
-# OPL2 frequency multiplier table (reg 0x20/0x23 bits 0..3)
 OPL_MULT = (0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0,
             8.0, 9.0, 10.0, 10.0, 12.0, 12.0, 15.0, 15.0)
 
-# LDS note frequency table (16 fine steps per semitone, 12 semitones/octave)
 LDS_FREQ = (
     343, 344, 345, 347, 348, 349, 350, 352, 353, 354, 356, 357, 358,
     359, 361, 362, 363, 365, 366, 367, 369, 370, 371, 373, 374, 375,
@@ -114,11 +114,9 @@ SONG_TITLES = (
     "BEER",
 )
 
-# PAL C64 SID clock: 985,248 Hz -> sid_freq = hz * 2^24 / 985248.0
 SID_PAL_SCALE = 16777216.0 / 985248.0
 OPL_CLOCK_FACTOR = 49716.0 / (1 << 20)
-
-MAX_FRAMES_PER_SONG = 50 * 150  # cap at 150 seconds (7500 frames) for safety
+MAX_FRAMES_PER_SONG = 50 * 150  # cap at 150 seconds
 
 
 class LdsPatch:
@@ -151,7 +149,7 @@ class LdsChannel:
         "trccount", "arp_size", "arp_speed", "keycount", "vibcount",
         "arp_pos", "arp_count", "packwait", "arp_tab",
         "cd_delay", "cd_sound", "cd_high",
-        "inst_num", "trig_id",
+        "inst_num", "trig_id", "note_age",
     )
 
     def __init__(self):
@@ -192,6 +190,7 @@ class LdsChannel:
         self.cd_high = 0
         self.inst_num = 0
         self.trig_id = 0
+        self.note_age = 9999
 
 
 class LdsPlayer:
@@ -217,7 +216,7 @@ class LdsPlayer:
             ofs += 3
             self.positions.append((patnum // 2, transp))
 
-        ofs += 2  # skip digital sound count
+        ofs += 2
         numpatterns = (len(blob) - ofs) // 2
         self.patterns = struct.unpack_from(f"<{numpatterns}H", blob, ofs)
 
@@ -259,6 +258,18 @@ class LdsPlayer:
     def _setreg_adv(self, reg: int, mask: int, val: int):
         r = reg & 0xFF
         self.fmchip[r] = ((self.fmchip[r] & mask) | val) & 0xFF
+
+    def _set_freq(self, ch_num: int, tune: int, key_on: bool | None = None):
+        freq = LDS_FREQ[tune % 192]
+        octave = max(0, min(7, tune // 192 - 1))
+        self._setreg(0xA0 + ch_num, freq & 0xFF)
+        val = ((octave << 2) + (freq >> 8)) & 0xDF
+        if key_on is True:
+            self._setreg(0xB0 + ch_num, val | 0x20)
+        elif key_on is False:
+            self._setreg(0xB0 + ch_num, val)
+        else:
+            self._setreg_adv(0xB0 + ch_num, 0x20, val)
 
     def _playsound(self, inst_num: int, ch_num: int, tunehigh: int):
         if inst_num >= len(self.soundbank):
@@ -315,20 +326,16 @@ class LdsPlayer:
         self._setreg(0xC0 + ch_num, inst.feedback)
         self._setreg_adv(0xB0 + ch_num, 0xDF, 0)
 
-        freq = LDS_FREQ[tunehigh % 192]
-        octave = (tunehigh // 192 - 1) & 0x07
         if not inst.glide:
             if not inst.portamento or not c.lasttune:
-                self._setreg(0xA0 + ch_num, freq & 0xFF)
-                self._setreg(0xB0 + ch_num, (octave << 2) + 0x20 + (freq >> 8))
+                self._set_freq(ch_num, tunehigh, key_on=True)
                 c.lasttune = c.gototune = tunehigh
             else:
                 c.gototune = tunehigh
                 c.portspeed = inst.portamento
                 self._setreg_adv(0xB0 + ch_num, 0xDF, 0x20)
         else:
-            self._setreg(0xA0 + ch_num, freq & 0xFF)
-            self._setreg(0xB0 + ch_num, (octave << 2) + 0x20 + (freq >> 8))
+            self._set_freq(ch_num, tunehigh, key_on=True)
             c.lasttune = tunehigh
             c.gototune = (tunehigh + (((inst.glide + 0x80) & 0xFF) - 0x80)) & 0xFFFF
             c.portspeed = inst.portamento
@@ -360,10 +367,14 @@ class LdsPlayer:
         c.inst_num = inst_num
         self.trig_counter += 1
         c.trig_id = self.trig_counter
+        c.note_age = 0
 
     def update(self) -> bool:
         if not self.playing:
             return False
+
+        for c in self.channels:
+            c.note_age += 1
 
         if self.fadeonoff:
             if self.fadeonoff <= 128:
@@ -528,51 +539,24 @@ class LdsPlayer:
                     else:
                         c.lasttune += c.portspeed
 
-                if arpreg >= 0x800:
-                    tune = (c.lasttune - (arpreg ^ 0xFF0) - 16) & 0xFFFF
-                else:
-                    tune = (c.lasttune + arpreg) & 0xFFFF
-                freq = LDS_FREQ[tune % 192]
-                octave = (tune // 192 - 1) & 0x07
-                self._setreg(0xA0 + ch_num, freq & 0xFF)
-                self._setreg_adv(0xB0 + ch_num, 0x20, ((octave << 2) + (freq >> 8)) & 0xDF)
+                tune = (c.lasttune - (arpreg ^ 0xFF0) - 16) & 0xFFFF if arpreg >= 0x800 else (c.lasttune + arpreg) & 0xFFFF
+                self._set_freq(ch_num, tune)
             else:
                 if c.vibwait == 0:
                     if c.vibrate:
                         wibc = VIBTAB[c.vibcount & 0x3F] * c.vibrate
-                        if (c.vibcount & 0x40) == 0:
-                            tune = (c.lasttune + (wibc >> 8)) & 0xFFFF
-                        else:
-                            tune = (c.lasttune - (wibc >> 8)) & 0xFFFF
-                        if arpreg >= 0x800:
-                            tune = (tune - (arpreg ^ 0xFF0) - 16) & 0xFFFF
-                        else:
-                            tune = (tune + arpreg) & 0xFFFF
-                        freq = LDS_FREQ[tune % 192]
-                        octave = (tune // 192 - 1) & 0x07
-                        self._setreg(0xA0 + ch_num, freq & 0xFF)
-                        self._setreg_adv(0xB0 + ch_num, 0x20, ((octave << 2) + (freq >> 8)) & 0xDF)
+                        tune = (c.lasttune + (wibc >> 8)) & 0xFFFF if (c.vibcount & 0x40) == 0 else (c.lasttune - (wibc >> 8)) & 0xFFFF
+                        tune = (tune - (arpreg ^ 0xFF0) - 16) & 0xFFFF if arpreg >= 0x800 else (tune + arpreg) & 0xFFFF
+                        self._set_freq(ch_num, tune)
                         c.vibcount = (c.vibcount + c.vibspeed) & 0xFF
                     elif c.arp_size != 0:
-                        if arpreg >= 0x800:
-                            tune = (c.lasttune - (arpreg ^ 0xFF0) - 16) & 0xFFFF
-                        else:
-                            tune = (c.lasttune + arpreg) & 0xFFFF
-                        freq = LDS_FREQ[tune % 192]
-                        octave = (tune // 192 - 1) & 0x07
-                        self._setreg(0xA0 + ch_num, freq & 0xFF)
-                        self._setreg_adv(0xB0 + ch_num, 0x20, ((octave << 2) + (freq >> 8)) & 0xDF)
+                        tune = (c.lasttune - (arpreg ^ 0xFF0) - 16) & 0xFFFF if arpreg >= 0x800 else (c.lasttune + arpreg) & 0xFFFF
+                        self._set_freq(ch_num, tune)
                 else:
                     c.vibwait -= 1
                     if c.arp_size != 0:
-                        if arpreg >= 0x800:
-                            tune = (c.lasttune - (arpreg ^ 0xFF0) - 16) & 0xFFFF
-                        else:
-                            tune = (c.lasttune + arpreg) & 0xFFFF
-                        freq = LDS_FREQ[tune % 192]
-                        octave = (tune // 192 - 1) & 0x07
-                        self._setreg(0xA0 + ch_num, freq & 0xFF)
-                        self._setreg_adv(0xB0 + ch_num, 0x20, ((octave << 2) + (freq >> 8)) & 0xDF)
+                        tune = (c.lasttune - (arpreg ^ 0xFF0) - 16) & 0xFFFF if arpreg >= 0x800 else (c.lasttune + arpreg) & 0xFFFF
+                        self._set_freq(ch_num, tune)
 
             if c.trcwait == 0:
                 if c.trcrate:
@@ -597,7 +581,8 @@ class LdsPlayer:
 
 
 def classify_opl_channel(player: LdsPlayer, ch: int):
-    """Extract perceived pitch (SID freq), waveform, PW, ADSR, role, and loudness."""
+    """Map an active OPL2 channel to musical SID parameters with accurate
+    drum/hi-hat/pad/lead/bass recognition and envelope-lifetime tracking."""
     fm = player.fmchip
     op = OP_TABLE[ch]
     b0 = fm[0xB0 + ch]
@@ -621,125 +606,224 @@ def classify_opl_channel(player: LdsPlayer, ch: int):
     if fnum == 0:
         return None
 
-    mult = OPL_MULT[car_misc & 0x0F]
+    car_mult_idx = car_misc & 0x0F
+    mult = OPL_MULT[car_mult_idx]
     hz = fnum * (1 << block) * OPL_CLOCK_FACTOR * mult
-    if hz < 18.0:
-        hz *= 2.0
-    while hz > 3800.0:
-        hz *= 0.5
 
-    sid_freq = int(round(hz * SID_PAL_SCALE))
-    sid_freq = max(16, min(65535, sid_freq))
-
-    # Loudness: 0 (silent) .. 63 (max)
     loud = max(0, 63 - car_tl)
-    if loud <= 2:
+    if loud <= 3:
         return None
 
-    # Detect percussion/noise patches:
-    # Fast downward glide, or strong feedback + noisy FM + short decay + non-sustaining
     opl_a = car_ad >> 4
     opl_d = car_ad & 0x0F
     opl_sl = car_sr >> 4
     opl_r = car_sr & 0x0F
-    percussive = False
-    is_noise_drum = False
-    is_kick = False
+    sustaining = bool(car_misc & 0x20)
+    fb_amt = (feedback >> 1) & 7
+    mod_depth = 63 - mod_tl
 
+    # Age in 50 Hz frames (note_age is in 69.5 Hz ticks)
+    age_50 = int(c.note_age * 50.0 / 69.5)
+
+    # --- Percussion detection (hi-hat, snare, kick) ---
+    drum_kind = None
+    glide_signed = 0
     if inst is not None:
         glide_signed = inst.glide - 256 if inst.glide >= 128 else inst.glide
-        if glide_signed <= -16 and opl_d >= 5:
-            percussive = True
-            if hz < 260.0:
-                is_kick = True
-            else:
-                is_noise_drum = True
-        elif ((feedback >> 1) & 7) >= 5 and mod_tl <= 14 and opl_d >= 6 and opl_sl >= 10:
-            percussive = True
-            is_noise_drum = True
-        elif (car_misc & 0x20) == 0 and opl_d >= 8 and opl_sl >= 12 and inst.keyoff <= 6:
-            percussive = True
-            if hz < 200.0:
-                is_kick = True
-            else:
-                is_noise_drum = True
 
-    if is_noise_drum:
-        wave = 0x80  # Noise
-        pw = 0x0800
-        # Map high-hat vs snare brightness onto SID noise pitch
-        sid_freq = max(0x1800, min(0xE800, int(sid_freq * 2.5)))
+    if not sustaining and opl_a >= 12:
+        # Hi-hat / metallic percussion: high feedback + heavy FM + high mult or high freq
+        if (fb_amt >= 6 and mod_tl <= 10 and (car_mult_idx >= 8 or hz >= 900.0)) or (
+            car_mult_idx >= 12 and opl_d >= 6
+        ):
+            drum_kind = "hihat"
+        # Snare: high feedback + heavy FM + mid pitch, or downward glide on mid pitch
+        elif (fb_amt >= 6 and mod_tl <= 10 and opl_d >= 5) or (glide_signed <= -32 and hz >= 140.0):
+            drum_kind = "snare"
+        # Kick / tom: very low pitch (< 58 Hz) or fast downward glide at low pitch
+        elif (glide_signed <= -16 and hz < 260.0) or (hz < 58.0 and opl_d >= 4 and opl_sl >= 12):
+            drum_kind = "kick"
+    elif glide_signed <= -48 and opl_a >= 12 and opl_d >= 6:
+        drum_kind = "kick" if hz < 240.0 else "snare"
+
+    if drum_kind == "hihat":
+        if age_50 >= 4:
+            return None  # finished transient; immediately free voice!
+        return {
+            "ch": ch, "key_on": age_50 < 2, "trig_id": c.trig_id,
+            "freq": 0xD400, "hz": hz, "wave": 0x80, "pw": 0x0800,
+            "ad": 0x02, "sr": 0x00, "loud": min(40, loud),
+            "role": "perc", "age": age_50, "alive": True,
+        }
+    elif drum_kind == "snare":
+        if age_50 >= 8:
+            return None
+        f_sn = 0x5200 if age_50 < 2 else 0x3600
+        return {
+            "ch": ch, "key_on": age_50 < 4, "trig_id": c.trig_id,
+            "freq": f_sn, "hz": hz, "wave": 0x80, "pw": 0x0800,
+            "ad": 0x05, "sr": 0x03, "loud": loud,
+            "role": "perc", "age": age_50, "alive": True,
+        }
+    elif drum_kind == "kick":
+        if age_50 >= 7:
+            return None
+        # Classic punchy C64 triangle pitch-drop kick!
+        kick_hz = (155.0, 95.0, 62.0, 48.0, 44.0, 42.0, 40.0)[min(6, age_50)]
+        sf = int(round(kick_hz * SID_PAL_SCALE))
+        return {
+            "ch": ch, "key_on": age_50 < 4, "trig_id": c.trig_id,
+            "freq": max(16, min(65535, sf)), "hz": kick_hz,
+            "wave": 0x10, "pw": 0x0800,
+            "ad": 0x04, "sr": 0x02, "loud": loud,
+            "role": "perc", "age": age_50, "alive": True,
+        }
+
+    # --- Melodic / Bass / Pad ---
+    # Keep melodic frequencies in a musical, audible SID range (48 Hz .. 2200 Hz)
+    mel_hz = hz
+    while mel_hz < 48.0:
+        mel_hz *= 2.0
+    while mel_hz > 2200.0:
+        mel_hz *= 0.5
+
+    sid_freq = max(16, min(65535, int(round(mel_hz * SID_PAL_SCALE))))
+
+    # Estimate whether a non-sustaining / zero-sustain note has already decayed to silence
+    eff_d = opl_r if (not sustaining and opl_d == 0) else opl_d
+    if not sustaining:
+        # Approximate audible decay window in 50 Hz frames
+        decay_frames = max(8, int(round(65.0 / max(1, eff_d - 1))))
+        if age_50 > decay_frames:
+            return None
+    elif not key_on:
+        rel_frames = max(6, int(round(45.0 / max(1, opl_r))))
+        if age_50 > rel_frames + 35:
+            return None
+
+    # Physical OPL2 -> SID ADSR conversion (snappy synth attacks, clean decays!)
+    if opl_a >= 12:
         sid_a = 0
-        sid_d = max(2, min(7, 11 - opl_d))
-        sid_s = 0
-        sid_r = max(1, min(5, 10 - opl_r))
-        role = "perc"
-    elif is_kick:
-        wave = 0x10  # Triangle punchy kick
-        pw = 0x0800
-        sid_a = 0
-        sid_d = 4
-        sid_s = 0
-        sid_r = 3
-        role = "perc"
+    elif opl_a >= 9:
+        sid_a = 1
+    elif opl_a >= 6:
+        sid_a = 2
+    elif opl_a >= 4:
+        sid_a = 4
+    elif opl_a >= 2:
+        sid_a = 6
     else:
-        # Melodic / Bass / Lead / Pad waveform selection from FM richness
-        mod_depth = 63 - mod_tl
-        fb_amt = (feedback >> 1) & 7
-        additive = bool(feedback & 1)
+        sid_a = 7
 
-        if hz < 155.0:
-            role = "bass"
-            if mod_depth >= 36 or fb_amt >= 4:
-                wave = 0x20  # Sawtooth bass
-                pw = 0x0800
-            elif mod_depth >= 18:
-                wave = 0x40  # Pulse bass
-                pw = 0x0600
-            else:
-                wave = 0x10  # Warm triangle sub-bass
-                pw = 0x0800
-        else:
-            role = "lead"
-            if car_wave == 2 or (mod_depth >= 44 and fb_amt >= 4):
-                wave = 0x20  # Brassy / bright sawtooth
-                pw = 0x0800
-            elif mod_depth >= 16 or additive:
-                wave = 0x40  # Classic SID pulse lead
-                # Vary pulse width by modulator brightness
-                pw = 0x0300 + ((mod_depth & 0x3F) * 0x14)
-                pw = max(0x0240, min(0x07C0, pw))
-            else:
-                wave = 0x10  # Soft triangle bell / pad
-                pw = 0x0800
+    sid_d = max(2, min(9, 12 - eff_d))
+    sid_r = max(2, min(8, 12 - opl_r))
 
-        sid_a = max(0, min(8, 14 - opl_a)) if opl_a < 13 else 0
-        sid_d = max(2, min(10, 14 - opl_d))
-        # Scale SID sustain by both OPL sustain level AND carrier volume
+    vol_scale = max(0.30, min(1.0, loud / 54.0))
+    if sustaining:
         base_s = 15 - opl_sl
-        if (car_misc & 0x20) == 0:
-            # Non-sustaining (plucked / percussive melodic)
-            base_s = min(base_s, 3)
-        vol_scale = max(0.25, min(1.0, loud / 52.0))
-        sid_s = max(0, min(15, int(round(base_s * vol_scale))))
-        sid_r = max(2, min(9, 13 - opl_r))
+        sid_s = max(2, min(11, int(round(base_s * vol_scale * 0.85))))
+    else:
+        # Plucked/non-sustaining: decay cleanly toward silence (no endless drone!)
+        sid_s = 0 if eff_d >= 4 else 2
 
-    ad = (sid_a << 4) | sid_d
-    sr = (sid_s << 4) | sid_r
+    is_slow_pad = (opl_a <= 5 and sustaining)
+    if is_slow_pad:
+        role = "pad"
+        wave = 0x10  # Warm smooth Triangle pad (never harsh!)
+        pw = 0x0800
+        sid_s = min(sid_s, 8)
+    elif mel_hz < 175.0:
+        role = "bass"
+        if mod_depth >= 30 or fb_amt >= 4:
+            wave = 0x40  # Punchy SID pulse bass (warmed by Voice 1 LP filter!)
+            pw = 0x0580
+        else:
+            wave = 0x10  # Clean sub-bass triangle
+            pw = 0x0800
+    else:
+        role = "lead"
+        if car_wave == 3 and opl_a >= 10:
+            wave = 0x40  # Bright iconic SID pulse lead
+            pw = 0x0380
+        elif car_wave == 2 and opl_a >= 10 and mod_depth >= 32:
+            wave = 0x20  # Aggressive rock sawtooth lead
+            pw = 0x0800
+        elif mod_depth >= 14 or (feedback & 1):
+            wave = 0x40  # Classic SID pulse
+            pw = 0x0340 + ((mod_depth & 0x3F) * 0x0C)
+            pw = max(0x0280, min(0x0740, pw))
+        else:
+            wave = 0x10  # Soft bell / flute triangle
+            pw = 0x0800
+
     return {
         "ch": ch,
         "key_on": key_on,
         "trig_id": c.trig_id,
         "freq": sid_freq,
-        "hz": hz,
+        "hz": mel_hz,
         "wave": wave,
         "pw": pw,
-        "ad": ad,
-        "sr": sr,
+        "ad": (sid_a << 4) | sid_d,
+        "sr": (sid_s << 4) | sid_r,
         "loud": loud,
         "role": role,
-        "perc": percussive,
+        "age": age_50,
+        "alive": True,
     }
+
+
+def detect_echo_channels(ch_events: dict[int, list[tuple[int, int, int]]]) -> set[int]:
+    """Identify OPL2 delay/echo channels (same melody shifted 3..24 frames later
+    at equal/lower volume) so they are routed to Dual-SID voices 3-5 instead of
+    cluttering Single-SID voices 0-2."""
+    echoes: set[int] = set()
+    for b in range(9):
+        eb = ch_events[b]
+        if len(eb) < 5:
+            continue
+        avg_lb = sum(x[2] for x in eb) / len(eb)
+        for a in range(9):
+            if a == b or a in echoes:
+                continue
+            ea = ch_events[a]
+            if len(ea) < 5:
+                continue
+            avg_la = sum(x[2] for x in ea) / len(ea)
+            # Echo channel must not be significantly louder than dry source
+            if avg_lb > avg_la + 2.0:
+                continue
+            if abs(avg_lb - avg_la) <= 1.0 and b < a:
+                continue
+
+            # Index source notes by frame for fast fuzzy match (within +/-1 frame, +/-1 semitone)
+            a_map: dict[int, list[int]] = {}
+            for fr, midi, _ in ea:
+                a_map.setdefault(fr, []).append(midi)
+
+            # Sample candidate delays from first few notes of b vs a
+            best_ratio = 0.0
+            for delay in range(3, 25):
+                hits = 0
+                for fr, midi, _ in eb[:60]:
+                    t = fr - delay
+                    matched = False
+                    for dt in (0, -1, 1):
+                        ms = a_map.get(t + dt)
+                        if ms and any(abs(m - midi) <= 1 for m in ms):
+                            matched = True
+                            break
+                    if matched:
+                        hits += 1
+                ratio = hits / min(len(eb), 60)
+                if ratio > best_ratio:
+                    best_ratio = ratio
+                if best_ratio >= 0.55:
+                    break
+            if best_ratio >= 0.55:
+                echoes.add(b)
+                break
+    return echoes
 
 
 class SidStreamWriter:
@@ -747,12 +831,12 @@ class SidStreamWriter:
 
     def __init__(self):
         self.pages: list[bytearray] = [bytearray()]
-        self.cur_regs = [-1] * 42  # 0..20 = SID1 (3 voices * 7), 21..41 = SID2 (3 voices * 7)
-        self.pending_wait = -1     # -1 = no frame pending; >= 0 = delay byte to flush
+        self.cur_regs = [-1] * 42
+        self.pending_wait = -1
 
     def _ensure_space(self, needed: int):
         page = self.pages[-1]
-        if len(page) + needed + 1 > 256:  # +1 reserves space for 0xFE sentinel
+        if len(page) + needed + 1 > 256:
             page.append(0xFE)
             while len(page) < 256:
                 page.append(0x00)
@@ -765,7 +849,6 @@ class SidStreamWriter:
             self.pending_wait = -1
 
     def begin_new_page_baseline(self) -> int:
-        """Close current page cleanly and return index of the new loop-target page."""
         self.flush_pending_wait()
         page = self.pages[-1]
         if len(page) > 0:
@@ -773,30 +856,23 @@ class SidStreamWriter:
             while len(page) < 256:
                 page.append(0x00)
             self.pages.append(bytearray())
-        # Force full state emission on the first frame of the loop page
         self.cur_regs = [-1] * 42
         return len(self.pages) - 1
 
     def emit_frame(self, voice_states: list[tuple[int, int, int, int, int, int, int]]):
-        """
-        voice_states: list of 6 tuples (f_lo, f_hi, pw_lo, pw_hi, ctrl, ad, sr)
-        for voices 0..2 (SID1 $D400) and 3..5 (SID2 $D420).
-        """
         writes: list[tuple[int, int]] = []
         for v in range(6):
             sid_base_op = 0x80 if v < 3 else 0xC0
             reg_base = (v % 3) * 7
             idx_base = v * 7
             regs = voice_states[v]
-            # Write ADSR/freq/PW before CTRL so gate-on uses fresh parameters
-            order = (5, 6, 0, 1, 2, 3, 4)
-            for off in order:
+            for off in (5, 6, 0, 1, 2, 3, 4):
                 val = regs[off] & 0xFF
                 if self.cur_regs[idx_base + off] != val:
                     self.cur_regs[idx_base + off] = val
                     writes.append((sid_base_op | (reg_base + off), val))
 
-        if not writes and self.pending_wait >= 0 and self.pending_wait < 0x7F:
+        if not writes and 0 <= self.pending_wait < 0x7F:
             self.pending_wait += 1
             return
 
@@ -824,11 +900,13 @@ def convert_song(blob: bytes) -> tuple[bytes, int, int]:
     Convert one LDS song blob into a 256-byte paged SID stream.
     Returns (stream_bytes, loop_page_idx, total_frames).
     """
-    # Pass 1: fast dry run to discover loop target position
+    # Pass 1: discover loop point AND detect echo/delay channels
     dry = LdsPlayer(blob)
+    ch_events: dict[int, list[tuple[int, int, int]]] = {c: [] for c in range(9)}
+    last_trig = [0] * 9
     lds_acc = 0.0
     loop_target_pos = 0
-    for _ in range(MAX_FRAMES_PER_SONG):
+    for frame in range(MAX_FRAMES_PER_SONG):
         lds_acc += 69.5 / 50.0
         alive = True
         while lds_acc >= 1.0:
@@ -836,32 +914,38 @@ def convert_song(blob: bytes) -> tuple[bytes, int, int]:
             alive = dry.update()
             if not alive:
                 break
+        for ch in range(9):
+            t = dry.channels[ch].trig_id
+            if t != last_trig[ch]:
+                last_trig[ch] = t
+                info = classify_opl_channel(dry, ch)
+                if info and info["role"] != "perc" and info["hz"] > 20.0:
+                    midi = int(round(69.0 + 12.0 * math.log2(info["hz"] / 440.0)))
+                    ch_events[ch].append((frame, midi, info["loud"]))
         if not alive:
             loop_target_pos = dry.loop_target_pos if dry.songlooped else 0
             break
 
-    # Pass 2: convert OPL2 -> 6 SID voices with priority allocation
-    player = LdsPlayer(blob)
-    writer = SidStreamWriter()
+    echo_chs = detect_echo_channels(ch_events)
 
-    # Track sticky voice assignment: voice i -> (opl_ch, last_trig_id, age, retrigger_pending)
+    # Pass 2: simulate & allocate 6 prioritized SID voices (buffered for 1-frame lookahead hard-restart!)
+    player = LdsPlayer(blob)
     voice_ch = [-1] * 6
     voice_trig = [-1] * 6
     voice_age = [0] * 6
-    voice_state = [(0, 0, 0, 8, 0, 0x09, 0x00)] * 6
+    cur_state = [(0, 0, 0, 8, 0, 0x09, 0x00)] * 6
 
-    loop_page_idx = 0
+    frames_out: list[list[tuple[int, int, int, int, int, int, int]]] = []
+    frame_retrig: list[list[bool]] = []
+    loop_frame_idx = 0
     loop_marked = False
     lds_acc = 0.0
-    total_frames = 0
 
     for frame in range(MAX_FRAMES_PER_SONG):
-        # Mark loop page cleanly on first entry into loop_target_pos
         if not loop_marked and player.posplay == loop_target_pos and player.pattplay == 0:
-            loop_page_idx = writer.begin_new_page_baseline()
+            loop_frame_idx = frame
             loop_marked = True
 
-        # Advance LDS sequencer at 69.5 Hz sampled at 50 Hz
         lds_acc += 69.5 / 50.0
         alive = True
         while lds_acc >= 1.0:
@@ -870,49 +954,53 @@ def convert_song(blob: bytes) -> tuple[bytes, int, int]:
             if not alive:
                 break
 
-        # Gather all active OPL2 channel states
         ch_info: dict[int, dict] = {}
         for ch in range(9):
             info = classify_opl_channel(player, ch)
             if info is not None:
                 ch_info[ch] = info
 
-        # Release voices whose OPL2 channel went silent
+        # Release voices whose OPL2 channel decayed/silenced
         for v in range(6):
             ch = voice_ch[v]
             if ch >= 0:
                 voice_age[v] += 1
-                info = ch_info.get(ch)
-                if info is None:
+                if ch not in ch_info:
                     voice_ch[v] = -1
                     voice_trig[v] = -1
 
-        # Score unassigned active channels (key_on notes prioritized)
         assigned_chs = set(ch for ch in voice_ch if ch >= 0)
         candidates = []
         for ch, info in ch_info.items():
-            if ch in assigned_chs:
+            if ch in assigned_chs or not info["key_on"]:
                 continue
-            if not info["key_on"]:
-                continue
+            is_echo = ch in echo_chs
             score = info["loud"] * 2
-            if info["role"] == "bass":
-                score += 45
-            elif info["role"] == "lead":
-                score += 35
+            if info["role"] == "lead":
+                score += 50
+            elif info["role"] == "bass":
+                score += 48
             elif info["role"] == "perc":
-                score += 30
-            candidates.append((score, ch, info))
+                score += 36
+            elif info["role"] == "pad":
+                score += 20
+            if is_echo:
+                score -= 90
+            candidates.append((score, is_echo, ch, info))
         candidates.sort(reverse=True)
 
-        # Assign unassigned candidates to preferred voices:
-        #   v0 = lead/melody, v1 = bass, v2 = perc/harmony (SID1 core 3)
-        #   v3..v5 = extra harmony/lead/perc (SID2 expansion)
-        for score, ch, info in candidates:
-            if info["role"] == "bass":
-                pref = (1, 0, 2, 3, 4, 5)
+        # Voice role preferences:
+        #   v0 = Lead melody (SID1, unfiltered bright pulse/saw)
+        #   v1 = Bass / Pad  (SID1, routed through warm LP filter!)
+        #   v2 = Percussion + Harmony (SID1, also SFX voice)
+        #   v3..v5 = Echoes, extra harmony, extra drums (SID2 Dual-SID!)
+        for score, is_echo, ch, info in candidates:
+            if is_echo:
+                pref = (3, 4, 5)
+            elif info["role"] in ("bass", "pad"):
+                pref = (1, 2, 3, 4, 5, 0)
             elif info["role"] == "perc":
-                pref = (2, 5, 4, 3, 0, 1)
+                pref = (2, 5, 4, 3)
             else:
                 pref = (0, 2, 3, 4, 5, 1)
 
@@ -923,7 +1011,6 @@ def convert_song(blob: bytes) -> tuple[bytes, int, int]:
                     break
 
             if chosen < 0:
-                # Steal oldest released or lowest-priority voice
                 best_v = -1
                 best_cost = 10**9
                 for v in pref:
@@ -932,48 +1019,43 @@ def convert_song(blob: bytes) -> tuple[bytes, int, int]:
                     if oinfo is None or not oinfo["key_on"]:
                         cost = -1000 - voice_age[v]
                     else:
-                        cost = oinfo["loud"] * 2 + (30 if oinfo["role"] == "bass" else 0) - min(60, voice_age[v])
+                        bonus = 40 if oinfo["role"] in ("lead", "bass") else 10
+                        if och in echo_chs:
+                            bonus -= 80
+                        cost = oinfo["loud"] * 2 + bonus - min(80, voice_age[v] * 2)
                     if cost < best_cost:
                         best_cost = cost
                         best_v = v
-                if best_v >= 0 and (best_cost < score - 8 or best_cost < 0):
+                if best_v >= 0 and (best_cost < score - 6 or best_cost < 0):
                     chosen = best_v
 
             if chosen >= 0:
                 voice_ch[chosen] = ch
-                voice_trig[chosen] = -1  # force clean re-trigger
+                voice_trig[chosen] = -1
                 voice_age[chosen] = 0
 
-        # Build SID register tuples for all 6 voices; handle clean gate-off/gate-on
-        # on retrigger by emitting a 0-gate frame? Even better: on SID, switching
-        # directly to new ADSR + gate=1 works well if previously gated off, and
-        # for same-voice retrigger we briefly clear gate bit (0xFE) on the frame
-        # prior? Actually we can check retrigger and pulse gate off only if needed,
-        # OR set gate=0 on release frames naturally!
-        next_states = []
-        retrig_needed = False
-        retrig_mask = [False] * 6
+        next_states: list[tuple[int, int, int, int, int, int, int]] = []
+        retrig_flags = [False] * 6
         for v in range(6):
             ch = voice_ch[v]
             info = ch_info.get(ch) if ch >= 0 else None
             if info is None:
-                prev = voice_state[v]
-                # Gate off, keep waveform/ADSR so release tail decays naturally
+                prev = cur_state[v]
                 next_states.append((prev[0], prev[1], prev[2], prev[3], prev[4] & 0xFE, prev[5], prev[6]))
             else:
-                # Subtle PWM animation on pulse waves for rich C64 SID character
                 pw = info["pw"]
-                if info["wave"] == 0x40:
-                    pw_mod = int(math.sin((frame + v * 17) * 0.08) * 140)
-                    pw = max(0x0180, min(0x0E00, pw + pw_mod))
+                if info["wave"] == 0x40 and (frame & 1) == 0:
+                    pw_mod = int(math.sin((frame + v * 23) * 0.06) * 110)
+                    pw = max(0x01C0, min(0x0D00, pw + pw_mod))
+                elif info["wave"] == 0x40:
+                    pw = (cur_state[v][3] << 8) | cur_state[v][2]
+                    if pw == 0:
+                        pw = info["pw"]
                 f = info["freq"]
                 gate = 1 if info["key_on"] else 0
                 ctrl = info["wave"] | gate
                 if gate and info["trig_id"] != voice_trig[v]:
-                    # Check if previous frame already had gate=1 on this voice
-                    if voice_state[v][4] & 1:
-                        retrig_needed = True
-                        retrig_mask[v] = True
+                    retrig_flags[v] = True
                     voice_trig[v] = info["trig_id"]
                 next_states.append((
                     f & 0xFF, (f >> 8) & 0xFF,
@@ -981,30 +1063,35 @@ def convert_song(blob: bytes) -> tuple[bytes, int, int]:
                     ctrl, info["ad"], info["sr"],
                 ))
 
-        # If a voice retriggered while still gated on, insert a crisp gate-off
-        # right before gating on? On SID, hardware needs >= 1 frame of gate=0 to
-        # restart ADSR cleanly; we trade 1 tick of the previous note's tail for
-        # a snappy retrigger by forcing gate=0 on the previous frame? Here we can
-        # simply emit gate=0 on this frame for retriggered voices when voice_age > 1,
-        # wait — actually emitting gate=0 on frame N and gate=1 on frame N+1 delays
-        # the attack by 20 ms (barely noticeable) AND makes every repeated note
-        # articulate crisply instead of slurring!
-        if retrig_needed:
-            for v in range(6):
-                if retrig_mask[v]:
-                    s = next_states[v]
-                    next_states[v] = (s[0], s[1], s[2], s[3], s[4] & 0xFE, s[5], s[6])
-                    voice_trig[v] = -1  # will gate on next frame!
-
-        voice_state = next_states
-        writer.emit_frame(voice_state)
-        total_frames += 1
+        cur_state = next_states
+        frames_out.append(next_states)
+        frame_retrig.append(retrig_flags)
 
         if not alive:
             break
 
+    # Pass 3: 1-frame lookahead SID Hard-Restart!
+    # Whenever a voice triggers a fresh note at frame t, gate off & clear ADSR
+    # at frame t-1 so the SID envelope restarts at full punch with ZERO lag.
+    for t in range(1, len(frames_out)):
+        rt = frame_retrig[t]
+        prev_row = frames_out[t - 1]
+        for v in range(6):
+            if rt[v]:
+                s = prev_row[v]
+                if s[4] & 1:
+                    prev_row[v] = (s[0], s[1], s[2], s[3], s[4] & 0xFE, 0x00, 0x00)
+
+    # Pass 4: encode into 256-byte paged delta stream
+    writer = SidStreamWriter()
+    loop_page_idx = 0
+    for t, row in enumerate(frames_out):
+        if t == loop_frame_idx and t > 0:
+            loop_page_idx = writer.begin_new_page_baseline()
+        writer.emit_frame(row)
+
     stream = writer.finalize()
-    return stream, loop_page_idx, total_frames
+    return stream, loop_page_idx, len(frames_out)
 
 
 def load_music_mus(mus_path: Path) -> list[bytes]:

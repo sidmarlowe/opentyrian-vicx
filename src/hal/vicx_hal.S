@@ -30,12 +30,13 @@ vicx_lock:
 
 /* void c64u_turbo_enable(void)
  * Enables C64 Ultimate turbo registers ($D031 / $D030) when available.
+ * Bit 7 of $D031 disables badline CPU stalls; low nibble $0F selects max speed.
  */
 .global c64u_turbo_enable
 c64u_turbo_enable:
     lda #0x01
     sta 0xD030
-    lda #0x0F
+    lda #0x8F
     sta 0xD031
     rts
 

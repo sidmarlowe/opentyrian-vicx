@@ -50,6 +50,8 @@ void sid_apply_settings(void)
 {
     uint8_t dual = g_save.dual_sid ? 0x80u : 0x00u;
     uint8_t vol  = (g_save.music_on || g_save.sfx_on) ? 15u : 0u;
+    /* Enable warm Low-Pass filter (bit 4 = 0x10) on Voice 1 (bass/pad) */
+    uint8_t mode_vol = vol ? (uint8_t)(0x10u | vol) : 0u;
 
     sid_dual_flag = dual;
     /* Order matters: on a Single-SID C64, $D420-$D43F mirrors $D400-$D41F!
@@ -57,9 +59,19 @@ void sid_apply_settings(void)
      * hardware while preserving SID1 volume on Single-SID hardware. */
     if (!dual)
         SID2_REG(0x18u) = 0u;
-    SID1_REG(0x18u) = vol;
+
+    SID1_REG(0x15u) = 0x00u;        /* LP filter cutoff lo */
+    SID1_REG(0x16u) = 0x48u;        /* LP filter cutoff hi (warm bass/pad) */
+    SID1_REG(0x17u) = 0x22u;        /* resonance 2, route Voice 1 through LP */
+    SID1_REG(0x18u) = mode_vol;
+
     if (dual)
-        SID2_REG(0x18u) = vol;
+    {
+        SID2_REG(0x15u) = 0x00u;
+        SID2_REG(0x16u) = 0x58u;
+        SID2_REG(0x17u) = 0x17u;    /* gently filter SID2 echo/pad voices */
+        SID2_REG(0x18u) = mode_vol;
+    }
 
     if (!g_save.music_on)
     {

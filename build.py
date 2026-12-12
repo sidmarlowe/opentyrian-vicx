@@ -283,7 +283,7 @@ def run_check(prg: Path, reu: Path, ntsc: bool, cycles: int, turbo: bool):
     if ntsc:
         cmd.append("-ntsc")
     if turbo:
-        cmd.extend(["-u64turbo", "1", "-u64speed", "64"])
+        cmd.extend(["-u64turbo", "2", "-u64speed", "48", "+u64badlines"])
     cmd.extend(["-autostart", prg])
 
     res = subprocess.run([str(c) for c in cmd], env=env)
