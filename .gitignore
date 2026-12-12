@@ -15,6 +15,10 @@ data/tyrian21/
 tyrian21/
 *.zip
 
+# Local credentials / device config (never committed)
+*-token.json
+c64u-token.json
+
 # Python & OS noise
 __pycache__/
 *.py[cod]

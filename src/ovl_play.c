@@ -37,11 +37,27 @@ static uint8_t star_x[STAR_COUNT];
 static uint8_t star_y[STAR_COUNT];
 static uint8_t star_col[STAR_COUNT];
 
+/* Per-layer horizontal parallax offsets (matching OpenTyrian mapXOfs / mapX2Ofs / mapX3Ofs) */
+static int16_t map_x1_ofs;
+static int16_t map_x2_ofs;
+static int16_t map_x3_ofs;
+
+/* Repeating chain explosions for large enemies & bosses */
+#define MAX_REP_EXPLOSIONS 8u
+typedef struct {
+    int16_t x, y;
+    uint8_t ttl;
+    uint8_t delay;
+    uint8_t big;
+} rep_explosion_t;
+static rep_explosion_t rep_explosions[MAX_REP_EXPLOSIONS];
+
 /* --- Map Strip Streaming --- */
 
 SEC_OVL_PLAY static void fetch_map_strips(void)
 {
-    uint16_t r1 = g_state.map_y;
+    /* Tyrian's draw_background loops i = -1..6 starting at row (map_y - 1). */
+    uint16_t r1 = (g_state.map_y > 0u) ? (uint16_t)(g_state.map_y - 1u) : 299u;
     if (r1 != map1_cached_row)
     {
         map1_cached_row = r1;
@@ -52,7 +68,7 @@ SEC_OVL_PLAY static void fetch_map_strips(void)
         }
     }
 
-    uint16_t r2 = g_state.map_y2;
+    uint16_t r2 = (g_state.map_y2 > 0u) ? (uint16_t)(g_state.map_y2 - 1u) : 599u;
     if (r2 != map2_cached_row)
     {
         map2_cached_row = r2;
@@ -63,7 +79,7 @@ SEC_OVL_PLAY static void fetch_map_strips(void)
         }
     }
 
-    uint16_t r3 = g_state.map_y3;
+    uint16_t r3 = (g_state.map_y3 > 0u) ? (uint16_t)(g_state.map_y3 - 1u) : 599u;
     if (r3 != map3_cached_row)
     {
         map3_cached_row = r3;
@@ -87,7 +103,7 @@ SEC_OVL_PLAY static void draw_bg_layer(uint8_t layer, uint8_t cols, int16_t x_of
 
         for (uint8_t c = 0; c < cols; ++c)
         {
-            int16_t px = (int16_t)(c * 24) - 24 + x_ofs;
+            int16_t px = (int16_t)(c * 24) + x_ofs;
             if (px >= PLAY_W)
                 break;
             if (px + 24 <= 0)
@@ -113,10 +129,34 @@ SEC_OVL_PLAY static void draw_bg_layer(uint8_t layer, uint8_t cols, int16_t x_of
     }
 }
 
-/* --- Explosions --- */
+/* --- Explosions (authentic OpenTyrian varz.c explosion_data & 2x2 quadrants) --- */
+
+typedef struct {
+    uint16_t sprite;
+    uint8_t  ttl;
+} explo_def_t;
+
+static const explo_def_t explosion_defs[14] = {
+    { 144u,  7u }, /* 0: small hit spark */
+    { 120u, 12u }, /* 1: medium 1x1 explosion */
+    { 190u, 12u }, /* 2: large ground TL */
+    { 209u, 12u }, /* 3: large ground BL */
+    { 152u, 12u }, /* 4: large ground TR */
+    { 171u, 12u }, /* 5: large ground BR */
+    { 133u,  7u }, /* 6: white smoke */
+    {   1u, 12u }, /* 7: large sky TL */
+    {  20u, 12u }, /* 8: large sky BL */
+    {  39u, 12u }, /* 9: large sky TR */
+    {  58u, 12u }, /* 10: large sky BR */
+    { 110u,  3u }, /* 11 */
+    {  76u,  7u }, /* 12 */
+    {  91u,  3u }, /* 13 */
+};
 
 SEC_OVL_PLAY static void spawn_explosion(int16_t x, int16_t y, int8_t delta_y, uint16_t type)
 {
+    if (y <= -16 || y >= 190)
+        return;
     for (uint8_t i = 0; i < TYR_MAX_EXPLOSIONS; ++i)
     {
         if (g_explosions[i].ttl == 0u)
@@ -124,42 +164,109 @@ SEC_OVL_PLAY static void spawn_explosion(int16_t x, int16_t y, int8_t delta_y, u
             tyr_explosion_t *ex = &g_explosions[i];
             ex->x = x;
             ex->y = y;
+            if (type == 6u) { ex->y += 12; ex->x += 2; }
+            else if (type == 98u) { type = 6u; }
+            if (type >= 14u) type = 1u;
+            ex->sprite  = explosion_defs[type].sprite;
+            ex->ttl     = explosion_defs[type].ttl;
             ex->delta_y = delta_y;
-            ex->flags = 0;
-            if (type == 0u)
-            {
-                ex->sprite = 1u;
-                ex->ttl = 10u;
-            }
-            else if (type == 1u)
-            {
-                ex->sprite = 14u;
-                ex->ttl = 12u;
-            }
-            else
-            {
-                ex->sprite = (type < 200u) ? type : 1u;
-                ex->ttl = 10u;
-            }
+            ex->flags   = 0u;
             return;
+        }
+    }
+}
+
+SEC_OVL_PLAY static void spawn_explosion_large(bool ground, uint8_t explo_num, int16_t x, int16_t y)
+{
+    if (y < -14)
+        return;
+    /* All 4 aligned 12x14 quadrants of a Tyrian 24x28 explosion! */
+    if (ground)
+    {
+        spawn_explosion((int16_t)(x - 6), (int16_t)(y - 14), 0, 2u);
+        spawn_explosion((int16_t)(x + 6), (int16_t)(y - 14), 0, 4u);
+        spawn_explosion((int16_t)(x - 6), y,                 0, 3u);
+        spawn_explosion((int16_t)(x + 6), y,                 0, 5u);
+    }
+    else
+    {
+        spawn_explosion((int16_t)(x - 6), (int16_t)(y - 14), 0, 7u);
+        spawn_explosion((int16_t)(x + 6), (int16_t)(y - 14), 0, 9u);
+        spawn_explosion((int16_t)(x - 6), y,                 0, 8u);
+        spawn_explosion((int16_t)(x + 6), y,                 0, 10u);
+    }
+
+    uint8_t big = 0u;
+    if (explo_num > 10u)
+    {
+        explo_num = (uint8_t)(explo_num - 10u);
+        big = 1u;
+    }
+    if (explo_num > 0u)
+    {
+        for (uint8_t i = 0; i < MAX_REP_EXPLOSIONS; ++i)
+        {
+            if (rep_explosions[i].ttl == 0u)
+            {
+                rep_explosions[i].ttl   = explo_num;
+                rep_explosions[i].delay = 2u;
+                rep_explosions[i].x     = x;
+                rep_explosions[i].y     = y;
+                rep_explosions[i].big   = big;
+                break;
+            }
         }
     }
 }
 
 SEC_OVL_PLAY static void update_and_draw_explosions(void)
 {
+    /* Repeating chain explosions */
+    for (uint8_t i = 0; i < MAX_REP_EXPLOSIONS; ++i)
+    {
+        if (rep_explosions[i].ttl == 0u)
+            continue;
+        if (rep_explosions[i].delay > 0u)
+        {
+            rep_explosions[i].delay--;
+            continue;
+        }
+        rep_explosions[i].y += (int16_t)(g_state.back_move2 + 1u);
+        int16_t rx = (int16_t)(rep_explosions[i].x + (int16_t)(tyr_rand16() % 24u) - 12);
+        int16_t ry = (int16_t)(rep_explosions[i].y + (int16_t)(tyr_rand16() % 27u) - 24);
+        if (rep_explosions[i].big)
+        {
+            spawn_explosion_large(false, 0u, rx, ry);
+            rep_explosions[i].delay = (uint8_t)(4u + (tyr_rand16() & 3u));
+            sid_play_sfx(SFX_EXPLOSION_9);
+        }
+        else
+        {
+            spawn_explosion(rx, ry, 0, 1u);
+            rep_explosions[i].delay = 3u;
+            sid_play_sfx(SFX_EXPLOSION_4);
+        }
+        rep_explosions[i].ttl--;
+    }
+
     for (uint8_t i = 0; i < TYR_MAX_EXPLOSIONS; ++i)
     {
         tyr_explosion_t *ex = &g_explosions[i];
         if (ex->ttl == 0u)
             continue;
 
-        uint32_t addr = asset_get_spr2_addr(&g_state.bank_explosions, ex->sprite);
+        ex->sprite++;
+        ex->y += (int16_t)(ex->delta_y + (int8_t)g_state.back_move);
+        if (ex->y > PLAY_H + 8)
+        {
+            ex->ttl = 0u;
+            continue;
+        }
+
+        uint32_t addr = asset_get_spr2_addr(&g_state.bank_explosions, (uint16_t)(ex->sprite + 1u));
         if (addr)
             blit_sprite2(ex->x, ex->y, addr);
 
-        ex->y += ex->delta_y;
-        ex->sprite++;
         ex->ttl--;
     }
 }
@@ -190,10 +297,26 @@ SEC_OVL_PLAY static uint8_t make_enemy(uint8_t slot_idx, uint16_t edat_id)
 
     e->enemytype  = edat_id;
     e->bank_slot  = resolve_enemy_bank_slot(def.shapebank);
-    e->ex         = def.startx;
-    e->ey         = def.starty;
-    e->exc        = def.startxc;
-    e->eyc        = def.startyc;
+    if (def.startxc != 0)
+    {
+        uint16_t span = (uint16_t)((def.startxc < 0 ? -def.startxc : def.startxc) * 2);
+        e->ex = (int16_t)(def.startx + (int16_t)(tyr_rand16() % span) - (span >> 1) + 1);
+    }
+    else
+    {
+        e->ex = (int16_t)(def.startx + 1);
+    }
+    if (def.startyc != 0)
+    {
+        uint16_t span = (uint16_t)((def.startyc < 0 ? -def.startyc : def.startyc) * 2);
+        e->ey = (int16_t)(def.starty + (int16_t)(tyr_rand16() % span) - (span >> 1) + 1);
+    }
+    else
+    {
+        e->ey = (int16_t)(def.starty + 1);
+    }
+    e->exc        = def.xmove;
+    e->eyc        = def.ymove;
     e->exca       = def.xmove;
     e->eyca       = def.ymove;
     e->excc       = def.xcaccel;
@@ -202,20 +325,37 @@ SEC_OVL_PLAY static uint8_t make_enemy(uint8_t slot_idx, uint16_t edat_id)
     e->eyccw      = (int8_t)((def.ycaccel < 0) ? -def.ycaccel : def.ycaccel);
     e->exccwmax   = (uint8_t)e->exccw;
     e->eyccwmax   = (uint8_t)e->eyccw;
-    e->exccadd    = (def.xcaccel > 0) ? 1 : ((def.xcaccel < 0) ? -1 : 0);
-    e->eyccadd    = (def.ycaccel > 0) ? 1 : ((def.ycaccel < 0) ? -1 : 0);
+    e->exccadd    = (def.xcaccel > 0) ? 1 : -1;
+    e->eyccadd    = (def.ycaccel > 0) ? 1 : -1;
     e->xaccel     = (uint8_t)def.xaccel;
     e->yaccel     = (uint8_t)def.yaccel;
-    e->exrev      = def.xrev;
-    e->eyrev      = def.yrev;
+    e->exrev      = (def.xrev == 0) ? 100 : ((def.xrev == -99) ? 0 : def.xrev);
+    e->eyrev      = (def.yrev == 0) ? 100 : ((def.yrev == -99) ? 0 : def.yrev);
     e->armorleft  = def.armor;
     e->size       = def.esize;
     e->ani        = def.ani;
     e->animin     = 1u;
-    e->enemycycle = 1u;
-    e->aniactive  = (def.animate == 1u) ? 1u : 0u;
-    e->aniwhenfire = (def.animate == 2u) ? 2u : 0u;
-    e->animax     = (def.animate == 2u) ? def.ani : 0u;
+    if (def.animate == 1u)
+    {
+        e->enemycycle = 0u;
+        e->aniactive  = 1u;
+        e->animax     = 0u;
+        e->aniwhenfire = 0u;
+    }
+    else if (def.animate == 2u)
+    {
+        e->enemycycle = 1u;
+        e->aniactive  = 2u;
+        e->animax     = def.ani;
+        e->aniwhenfire = 2u;
+    }
+    else
+    {
+        e->enemycycle = 1u;
+        e->aniactive  = 0u;
+        e->animax     = 0u;
+        e->aniwhenfire = 0u;
+    }
     e->edgr       = def.dgr;
     e->edlevel    = def.dlevel;
     e->edani      = def.dani;
@@ -242,7 +382,7 @@ SEC_OVL_PLAY static uint8_t make_enemy(uint8_t slot_idx, uint16_t edat_id)
     return 0u; /* 0 = active enemy in enemyAvail[] */
 }
 
-SEC_OVL_PLAY static int8_t spawn_event_enemy(uint8_t range_start, const tyr_event_t *ev)
+SEC_OVL_PLAY static int8_t spawn_event_enemy_ofs(uint8_t type_ofs, uint8_t range_start, const tyr_event_t *ev)
 {
     uint8_t end = (uint8_t)(range_start + 25u);
     if (end > TYR_MAX_ENEMIES)
@@ -252,7 +392,7 @@ SEC_OVL_PLAY static int8_t spawn_event_enemy(uint8_t range_start, const tyr_even
     {
         if (g_enemy_avail[i] == 1u)
         {
-            uint16_t etype = (uint16_t)ev->eventdat;
+            uint16_t etype = (uint16_t)(ev->eventdat + type_ofs);
             g_enemy_avail[i] = make_enemy(i, etype);
             tyr_enemy_t *e = &g_enemies[i];
 
@@ -289,6 +429,11 @@ SEC_OVL_PLAY static int8_t spawn_event_enemy(uint8_t range_start, const tyr_even
         }
     }
     return -1;
+}
+
+SEC_OVL_PLAY static int8_t spawn_event_enemy(uint8_t range_start, const tyr_event_t *ev)
+{
+    return spawn_event_enemy_ofs(0u, range_start, ev);
 }
 
 SEC_OVL_PLAY static void process_events(void)
@@ -348,6 +493,23 @@ SEC_OVL_PLAY static void process_events(void)
             if (cur.eventdat == 1)
                 g_state.really_end_level = 1u;
             break;
+
+        case 12: /* Custom 4x4 Multi-Part Enemy */
+        {
+            uint8_t rng = 25u;
+            if (cur.eventdat6 == 2)      rng = 0u;
+            else if (cur.eventdat6 == 3) rng = 50u;
+            else if (cur.eventdat6 == 4) rng = 75u;
+            cur.eventdat6 = 0;
+            (void)spawn_event_enemy_ofs(0u, rng, &cur);
+            int8_t b1 = spawn_event_enemy_ofs(1u, rng, &cur);
+            if (b1 >= 0) g_enemies[b1].ex += 24;
+            int8_t b2 = spawn_event_enemy_ofs(2u, rng, &cur);
+            if (b2 >= 0) g_enemies[b2].ey -= 28;
+            int8_t b3 = spawn_event_enemy_ofs(3u, rng, &cur);
+            if (b3 >= 0) { g_enemies[b3].ex += 24; g_enemies[b3].ey -= 28; }
+            break;
+        }
 
         case 15: (void)spawn_event_enemy(0u, &cur); break; /* Sky Enemy */
 
@@ -789,56 +951,144 @@ SEC_OVL_PLAY static void update_and_draw_pshots(void)
             if (e->armorleft == 254u || e->armorleft == 255u)
                 continue; /* pickup or invulnerable scenery */
 
-            int16_t ex = e->ex + g_state.map_x_ofs;
-            int16_t hw = e->size ? 14 : 8;
-            int16_t hh = e->size ? 16 : 9;
-            int16_t cx = ex + (e->size ? 12 : 6);
-            int16_t cy = e->ey + (e->size ? 14 : 7);
+            /* Playfield screen X matching update_and_draw_enemies: ex + mapoffset - 24 */
+            int16_t sx = (int16_t)(e->ex + e->mapoffset - 24);
+            int16_t hw = e->size ? 16 : 9;
+            int16_t hh = e->size ? 18 : 10;
+            int16_t cx = (int16_t)(sx + 6);
+            int16_t cy = (int16_t)(e->ey + 7);
 
             int16_t dx = (sh->x + 6) - cx;
             int16_t dy = (sh->y + 7) - cy;
             if (dx > -hw && dx < hw && dy > -hh && dy < hh)
             {
                 g_pshot_avail[s] = 0u;
+                uint8_t link_id = e->linknum;
+                uint8_t prev_armor = e->armorleft;
                 e->flags |= ENF_DAMAGED;
-                if (e->armorleft > sh->dmg)
+
+                if (prev_armor > sh->dmg)
                 {
-                    e->armorleft = (uint8_t)(e->armorleft - sh->dmg);
+                    e->armorleft = (uint8_t)(prev_armor - sh->dmg);
                     spawn_explosion(sh->x, sh->y, 0, 0u);
                     sid_play_sfx(SFX_ENEMY_HIT);
+
+                    /* Check damage-stage threshold (edlevel -> switch to damaged edgr/edani!) */
+                    if ((int16_t)e->armorleft <= (int16_t)e->edlevel &&
+                        (((e->flags & ENF_EDAMAGED) == 0u) ^ (e->edani < 0)))
+                    {
+                        for (uint8_t j = 0; j < TYR_MAX_ENEMIES; ++j)
+                        {
+                            if (g_enemy_avail[j] == 1u)
+                                continue;
+                            tyr_enemy_t *ej = &g_enemies[j];
+                            uint8_t lj = ej->linknum;
+                            bool match = (j == i) ||
+                                (link_id != 255u && link_id != 0u &&
+                                 ((ej->edlevel > 0 && lj == link_id) ||
+                                  (lj > 40u && (lj / 20u) == (link_id / 20u) && lj <= link_id)));
+                            if (!match)
+                                continue;
+
+                            ej->flags ^= ENF_EDAMAGED;
+                            if (ej->edani != 0)
+                            {
+                                ej->ani        = (uint8_t)((ej->edani < 0) ? -ej->edani : ej->edani);
+                                ej->aniactive  = 1u;
+                                ej->animax     = 0u;
+                                ej->animin     = (uint8_t)ej->edgr;
+                                ej->enemycycle = (ej->animin > 0u) ? (uint8_t)(ej->animin - 1u) : 0u;
+                            }
+                            else if (ej->edgr > 0u)
+                            {
+                                ej->ani        = 1u;
+                                ej->aniactive  = 0u;
+                                ej->animax     = 0u;
+                                ej->animin     = 1u;
+                                ej->enemycycle = 1u;
+                            }
+                            else
+                            {
+                                g_enemy_avail[j] = 1u;
+                                g_state.enemies_killed++;
+                            }
+                            ej->aniwhenfire = 0u;
+                            if (ej->edlevel > 0 && ej->armorleft > (uint8_t)ej->edlevel)
+                                ej->armorleft = (uint8_t)ej->edlevel;
+
+                            int16_t jx = (int16_t)(ej->ex + ej->mapoffset - 24);
+                            if (ej->size == 1u)
+                                spawn_explosion_large((ej->flags & ENF_GROUND) != 0u,
+                                                      (uint8_t)(ej->explonum >> 1), jx, ej->ey);
+                            else
+                                spawn_explosion(jx, (int16_t)(ej->ey - 6), 0, 1u);
+                        }
+                    }
                 }
                 else
                 {
-                    /* Enemy destroyed! */
-                    g_enemy_avail[i] = 1u;
-                    g_state.enemies_killed++;
-                    if (e->evalue > 0)
+                    /* Enemy destroyed — destroy ALL linked parts together (tyrian2.c:1484)! */
+                    bool played_big = false;
+                    for (uint8_t j = 0; j < TYR_MAX_ENEMIES; ++j)
                     {
-                        g_player[0].score += (uint32_t)e->evalue;
-                        g_player[0].cash  += (uint32_t)e->evalue;
-                    }
-                    spawn_explosion(ex, e->ey, (int8_t)g_state.back_move, 1u);
-                    if (e->size)
-                    {
-                        spawn_explosion(ex + 10, e->ey + 10, (int8_t)g_state.back_move, 0u);
-                        sid_play_sfx(SFX_EXPLOSION_9);
-                    }
-                    else
-                    {
-                        sid_play_sfx(SFX_EXPLOSION_4);
-                    }
+                        if (g_enemy_avail[j] == 1u)
+                            continue;
+                        tyr_enemy_t *ej = &g_enemies[j];
+                        uint8_t lj = ej->linknum;
+                        bool match = (j == i) || (link_id == 254u) ||
+                            (link_id != 255u && link_id != 0u &&
+                             (lj == link_id ||
+                              (link_id >= 100u && (uint8_t)(link_id - 100u) == lj) ||
+                              (lj > 40u && (lj / 20u) == (link_id / 20u) && lj <= link_id)));
+                        if (!match)
+                            continue;
 
-                    /* Death-spawn drop (powerup / coin / sub-enemy) */
-                    if (e->enemydie > 0u)
-                    {
-                        int16_t drop_x = e->ex;
-                        int16_t drop_y = e->ey;
-                        g_enemy_avail[i] = make_enemy(i, e->enemydie);
-                        g_enemies[i].ex = drop_x;
-                        g_enemies[i].ey = drop_y;
-                        g_enemies[i].exc = 0;
-                        g_enemies[i].eyc = 1;
+                        int16_t jx = (int16_t)(ej->ex + ej->mapoffset - 24);
+                        int16_t jy = ej->ey;
+                        uint8_t jsize = ej->size;
+                        uint8_t jground = (ej->flags & ENF_GROUND) != 0u;
+                        uint8_t jexplo = ej->explonum;
+                        uint16_t jdie = ej->enemydie;
+                        int16_t drop_ex = ej->ex;
+                        int16_t drop_ey = ej->ey;
+                        int8_t  drop_mo = ej->mapoffset;
+
+                        if (ej->evalue > 0 && ej->evalue < 30000)
+                        {
+                            g_player[0].score += (uint32_t)ej->evalue;
+                            g_player[0].cash  += (uint32_t)ej->evalue;
+                        }
+                        if (ej->flags & ENF_SPECIAL)
+                        {
+                            if (ej->flagnum >= 1u && ej->flagnum <= 10u)
+                                g_state.global_flags[ej->flagnum - 1u] = (ej->flags & ENF_SETTO) ? 1u : 0u;
+                        }
+
+                        g_enemy_avail[j] = 1u;
+                        g_state.enemies_killed++;
+
+                        if (jsize == 1u)
+                        {
+                            spawn_explosion_large(jground != 0u, jexplo, jx, jy);
+                            played_big = true;
+                        }
+                        else
+                        {
+                            spawn_explosion(jx, jy, 0, 1u);
+                        }
+
+                        /* Death-spawn drop (powerup / coin / sub-enemy) */
+                        if (jdie > 0u)
+                        {
+                            g_enemy_avail[j] = make_enemy(j, jdie);
+                            g_enemies[j].ex = drop_ex;
+                            g_enemies[j].ey = drop_ey;
+                            g_enemies[j].mapoffset = drop_mo;
+                            g_enemies[j].exc = 0;
+                            g_enemies[j].eyc = 1;
+                        }
                     }
+                    sid_play_sfx(played_big ? SFX_EXPLOSION_9 : SFX_EXPLOSION_4);
                 }
                 break;
             }
@@ -848,7 +1098,8 @@ SEC_OVL_PLAY static void update_and_draw_pshots(void)
 
 /* --- Enemy Update & Drawing (by layer range matching Tyrian z-order) --- */
 
-SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start, uint8_t range_end, int8_t bg_dy)
+SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start, uint8_t range_end,
+                                                 int16_t layer_x_ofs, int8_t bg_dy)
 {
     tyr_player_t *p = &g_player[0];
 
@@ -858,9 +1109,61 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start, uint8_t ra
             continue;
 
         tyr_enemy_t *e = &g_enemies[i];
+        e->mapoffset = (int8_t)layer_x_ofs;
 
-        /* Movement */
-        if (e->exccw > 0)
+        /* Animation cycle */
+        if (e->aniactive == 1u && e->ani > 0u)
+        {
+            e->enemycycle++;
+            if (e->animax > 0u && e->enemycycle == e->animax)
+                e->aniactive = e->aniwhenfire;
+            else if (e->enemycycle > e->ani)
+                e->enemycycle = (e->animin >= 1u) ? e->animin : 1u;
+        }
+        if (e->enemycycle == 0u)
+            e->enemycycle = 1u;
+
+        /* Draw enemy sprite at exact playfield X = ex + layer_x_ofs - 24
+         * (2x2 sprites are centered at (sx - 6, ey - 7) matching tyrian2.c:149) */
+        uint16_t gr;
+        if ((e->flags & ENF_EDAMAGED) != 0u && e->edani == 0 && e->edgr > 0u)
+            gr = e->edgr;
+        else
+            gr = tyr_get_enemy_graphic(e->enemytype, e->enemycycle);
+
+        if (gr == 999u)
+        {
+            g_enemy_avail[i] = 1u;
+            continue;
+        }
+
+        int16_t sx = (int16_t)(e->ex + layer_x_ofs - 24);
+        if (gr > 0u && sx > -48 && sx < PLAY_W + 48)
+        {
+            if (e->size == 0u)
+            {
+                if (e->ey > -14)
+                {
+                    uint32_t addr = tyr_get_enemy_spr_addr(e->bank_slot, gr);
+                    if (addr)
+                        blit_sprite2(sx, e->ey, addr);
+                }
+            }
+            else
+            {
+                blit_sprite2x2(
+                    (int16_t)(sx - 6), (int16_t)(e->ey - 7),
+                    tyr_get_enemy_spr_addr(e->bank_slot, gr),
+                    tyr_get_enemy_spr_addr(e->bank_slot, (uint16_t)(gr + 1u)),
+                    tyr_get_enemy_spr_addr(e->bank_slot, (uint16_t)(gr + 19u)),
+                    tyr_get_enemy_spr_addr(e->bank_slot, (uint16_t)(gr + 20u))
+                );
+            }
+        }
+        e->flags &= (uint8_t)(~ENF_DAMAGED);
+
+        /* Movement (after draw, matching tyrian2.c order) */
+        if (e->excc != 0 && e->exccw > 0)
         {
             if (--e->exccw == 0)
             {
@@ -868,7 +1171,7 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start, uint8_t ra
                 e->exc += e->exccadd;
             }
         }
-        if (e->eyccw > 0)
+        if (e->eycc != 0 && e->eyccw > 0)
         {
             if (--e->eyccw == 0)
             {
@@ -884,18 +1187,10 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start, uint8_t ra
             e->ey += (int16_t)(e->eyc + bg_dy);
 
         /* Off-screen cull */
-        if (e->ex < -64 || e->ex > PLAY_W + 64 || e->ey < -80 || e->ey > PLAY_H + 40)
+        if (e->ex < -80 || e->ex > PLAY_W + 120 || e->ey < -96 || e->ey > PLAY_H + 40)
         {
             g_enemy_avail[i] = 1u;
             continue;
-        }
-
-        /* Animation cycle */
-        if (e->aniactive && e->ani > 1u)
-        {
-            e->enemycycle++;
-            if (e->enemycycle > e->ani)
-                e->enemycycle = (e->animin >= 1u) ? e->animin : 1u;
         }
 
         /* Enemy turrets */
@@ -909,36 +1204,11 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start, uint8_t ra
                     if (--e->eshotwait[t] == 0u)
                     {
                         e->eshotwait[t] = (uint8_t)(e->freq[t] * 2u + 8u);
-                        spawn_enemy_shot((int16_t)(e->ex + g_state.map_x_ofs + 6),
-                                         (int16_t)(e->ey + 8), e->tur[t]);
+                        spawn_enemy_shot((int16_t)(sx + 6), (int16_t)(e->ey + 8), e->tur[t]);
                     }
                 }
             }
         }
-
-        /* Draw enemy sprite (12x14 or 24x28 2x2) */
-        uint16_t gr = tyr_get_enemy_graphic(e->enemytype, e->enemycycle);
-        int16_t sx = (int16_t)(e->ex + g_state.map_x_ofs);
-        if (gr > 0u)
-        {
-            if (e->size == 0u)
-            {
-                uint32_t addr = tyr_get_enemy_spr_addr(e->bank_slot, gr);
-                if (addr)
-                    blit_sprite2(sx, e->ey, addr);
-            }
-            else
-            {
-                blit_sprite2x2(
-                    sx, e->ey,
-                    tyr_get_enemy_spr_addr(e->bank_slot, gr),
-                    tyr_get_enemy_spr_addr(e->bank_slot, (uint16_t)(gr + 1u)),
-                    tyr_get_enemy_spr_addr(e->bank_slot, (uint16_t)(gr + 19u)),
-                    tyr_get_enemy_spr_addr(e->bank_slot, (uint16_t)(gr + 20u))
-                );
-            }
-        }
-        e->flags &= (uint8_t)(~ENF_DAMAGED);
 
         /* Track boss health bar if this enemy belongs to boss_link */
         if (g_state.boss_link != 0u && e->linknum == g_state.boss_link)
@@ -950,8 +1220,8 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start, uint8_t ra
         /* Player collision / pickup collection */
         if (p->is_alive)
         {
-            int16_t dx = (sx + (e->size ? 12 : 6)) - (p->x + 12);
-            int16_t dy = (e->ey + (e->size ? 14 : 7)) - (p->y + 14);
+            int16_t dx = (int16_t)(sx + 6) - (p->x + 12);
+            int16_t dy = (int16_t)(e->ey + 7) - (p->y + 14);
             int16_t hr = e->size ? 18 : 13;
             if (dx > -hr && dx < hr && dy > -hr && dy < hr)
             {
@@ -1075,6 +1345,7 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
     hud_last_armor  = 0xFFu;
     hud_last_power  = 0xFFu;
     hud_last_boss   = 0xFFu;
+    memset(rep_explosions, 0, sizeof(rep_explosions));
 
     init_stars();
     *(volatile uint8_t *)0xD020u = 0u;
@@ -1134,8 +1405,17 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         if (p->y > 152) p->y = 152;
         p->x_vel = dx;
 
-        /* Authentic Tyrian horizontal viewport pan */
-        g_state.map_x_ofs = (int16_t)((120 - p->x) >> 2);
+        /* Authentic Tyrian 3-layer horizontal parallax offsets (mainint.c:4443):
+         * map_x3_ofs = 0..71, map_x2_ofs = 0..47, map_x1_ofs = 0..23 */
+        int16_t tempX = (int16_t)(p->x + 24);
+        if (tempX < 36)  tempX = 36;
+        if (tempX > 260) tempX = 260;
+        int16_t tempW = (int16_t)(((int32_t)(260 - (tempX - 36)) * 72L) / 224L) - 1;
+        if (tempW < 0) tempW = 0;
+        map_x3_ofs = tempW;
+        map_x2_ofs = (int16_t)((tempW * 2) / 3);
+        map_x1_ofs = (int16_t)(map_x2_ofs >> 1);
+        g_state.map_x_ofs = map_x1_ofs;
 
         /* Generator recharge & Shield recharge */
         if (p->power_level < p->power_max)
@@ -1196,10 +1476,12 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         uint8_t m1 = g_state.back_move;
         uint8_t m2 = g_state.back_move2;
         uint8_t m3 = g_state.back_move3;
+        uint8_t m1_step = 0u;
 
         if (--g_state.map1_delay == 0u)
         {
             g_state.map1_delay = g_state.map1_delay_max;
+            m1_step = m1;
             g_state.cur_loc += m1;
             g_state.back_pos += m1;
             if (g_state.back_pos >= 28u)
@@ -1237,30 +1519,30 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         blit_begin_frame();
         g_state.boss_cur_hp = 0u;
 
-        /* Layer 1 ground tiles + starfield */
-        draw_bg_layer(0u, 14u, (int16_t)(12 + g_state.map_x_ofs), (int16_t)g_state.back_pos);
+        /* Layer 1 ground tiles: col c at (c - 3)*24 + map_x1_ofs (locked 1:1 with ground enemies!) */
+        draw_bg_layer(0u, 14u, (int16_t)(map_x1_ofs - 72), (int16_t)g_state.back_pos);
         update_and_draw_stars();
         probe_mark(0u);
 
         /* Layer 2 structures (when behind ground enemies) */
         if (g_state.bg2_over == 0u)
-            draw_bg_layer(1u, 14u, (int16_t)(12 + (g_state.map_x_ofs * 2)), (int16_t)g_state.back_pos2);
+            draw_bg_layer(1u, 14u, (int16_t)(map_x2_ofs - 72), (int16_t)g_state.back_pos2);
 
-        /* Ground enemies (slots 25..49 & 75..99) */
-        update_and_draw_enemies(25u, 50u, (int8_t)m1);
-        update_and_draw_enemies(75u, 100u, (int8_t)m1);
+        /* Ground enemies (slots 25..49 & 75..99): locked 1:1 to BG1 X and Y! */
+        update_and_draw_enemies(25u, 50u, map_x1_ofs, (int8_t)m1_step);
+        update_and_draw_enemies(75u, 100u, map_x1_ofs, (int8_t)m1_step);
 
         if (g_state.bg2_over == 1u)
-            draw_bg_layer(1u, 14u, (int16_t)(12 + (g_state.map_x_ofs * 2)), (int16_t)g_state.back_pos2);
+            draw_bg_layer(1u, 14u, (int16_t)(map_x2_ofs - 72), (int16_t)g_state.back_pos2);
 
         /* Layer 3 foreground structures (when behind sky enemies) */
         if (g_state.bg3_over == 0u)
-            draw_bg_layer(2u, 15u, (int16_t)(12 + (g_state.map_x_ofs * 2)), (int16_t)g_state.back_pos3);
+            draw_bg_layer(2u, 15u, (int16_t)(map_x3_ofs - 96), (int16_t)g_state.back_pos3);
         probe_mark(1u);
 
-        /* Sky & Top enemies (slots 0..24 & 50..74) */
-        update_and_draw_enemies(0u, 25u, 0);
-        update_and_draw_enemies(50u, 75u, (int8_t)m3);
+        /* Sky (slots 0..24 -> map_x2_ofs, dy=0) & Top (slots 50..74 -> map_x3_ofs, dy=m3) */
+        update_and_draw_enemies(0u, 25u, map_x2_ofs, 0);
+        update_and_draw_enemies(50u, 75u, map_x3_ofs, (int8_t)m3);
 
         /* Player shots & Enemy shots */
         update_and_draw_pshots();
@@ -1288,25 +1570,18 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         update_and_draw_explosions();
 
         /* Foreground clouds / overhangs when bg3_over >= 1 */
+        if (g_state.bg2_over == 2u)
+            draw_bg_layer(1u, 14u, (int16_t)(map_x2_ofs - 72), (int16_t)g_state.back_pos2);
         if (g_state.bg3_over >= 1u)
-            draw_bg_layer(2u, 15u, (int16_t)(12 + (g_state.map_x_ofs * 2)), (int16_t)g_state.back_pos3);
+            draw_bg_layer(2u, 15u, (int16_t)(map_x3_ofs - 96), (int16_t)g_state.back_pos3);
         probe_mark(2u);
 
         /* 5. Flush DMA List & Double-Buffer Flip */
         blit_end_frame_flip();
         probe_mark(3u);
 
-        /* 6. Update Layer 1 HUD Bars & Status Telemetry */
+        /* 6. Update Layer 1 HUD Bars */
         update_hud();
-        if ((frame & 7u) == 0u)
-        {
-            c64_print(2, 24, "SC:");
-            c64_print_u16(5, 24, (uint16_t)p->score);
-            c64_print(11, 24, "LOC:");
-            c64_print_u16(15, 24, g_state.cur_loc);
-            c64_print(21, 24, "BLT:");
-            c64_print_u16(25, 24, blit_last_frame_count());
-        }
 
         if (g_state.end_level)
         {

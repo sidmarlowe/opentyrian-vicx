@@ -256,6 +256,7 @@ typedef enum {
 #define ENF_SCOREITEM       0x04u
 #define ENF_SPECIAL         0x08u
 #define ENF_SETTO           0x10u
+#define ENF_EDAMAGED        0x20u
 
 typedef struct {
     int16_t  ex, ey;
