@@ -36,6 +36,17 @@ XRAM_LIMIT       = 0xFF0000  # keep last 64 KB clear (signature at $FFFFF0)
 SPR1_TABLES_MAX = 7
 SPR1_PER_TABLE  = 151
 
+# OpenTyrian's 1-based enemy shapeFile[1..34] -> newsh<c>.shp character
+SHAPE_FILE_CHARS = [
+    "2", "4", "7", "8", "a", "b", "c", "d", "e", "f",
+    "g", "h", "i", "j", "k", "l", "m", "n", "o", "p",
+    "q", "r", "s", "t", "u", "5", "#", "v", "0", "@",
+    "3", "^", "5", "9",
+]
+
+MAX_EPISODES = 4
+MAX_LEVELS_PER_EP = 24
+
 
 def find_ci(directory: Path, name: str) -> Path:
     """Case-insensitive lookup for Tyrian 2.1 DOS filenames."""
@@ -268,60 +279,175 @@ def parse_shapes_dat(data_dir: Path, ch: str):
     return tiles
 
 
-def parse_level_maps(data_dir: Path, lvl_filename: str, lvl_file_num: int,
-                     shapes_dir: dict, blank_tile_xram: int):
-    """Parse one Tyrian level's mapSh[3][128] and 3 map layers from tyrian?.lvl."""
-    raw = find_ci(data_dir, lvl_filename).read_bytes()
-    lvl_num = struct.unpack_from("<H", raw, 0)[0]
-    lvl_pos = struct.unpack_from(f"<{lvl_num}I", raw, 2)
-    ev_pos = lvl_pos[(lvl_file_num - 1) * 2]
-    map_pos = lvl_pos[(lvl_file_num - 1) * 2 + 1]
+def parse_item_database(raw: bytes, pos: int):
+    """Parse Tyrian's item/weapon/enemy database (from tyrian.hdt or tyrian4.lvl)
+    into exact packed little-endian C-struct binary blobs."""
+    counts = struct.unpack_from("<7H", raw, pos)
+    pos += 14
+    weap_num, port_num, power_num, ship_num, opt_num, shield_num, enemy_num = counts
+    assert (weap_num, port_num, power_num, ship_num, opt_num, shield_num, enemy_num) == (
+        780, 42, 6, 13, 30, 10, 850
+    ), f"unexpected item counts: {counts}"
 
-    char_map = chr(raw[ev_pos])
-    char_shape = chr(raw[ev_pos + 1]).lower()
-    map_x, map_x2, map_x3 = struct.unpack_from("<HHH", raw, ev_pos + 2)
+    # 1. weapons[781]: 80 bytes each (matches tyr_weapon_t packed)
+    # File layout is already packed little-endian!
+    weap_size = (weap_num + 1) * 80
+    weapons_blob = raw[pos:pos + weap_size]
+    pos += weap_size
 
-    pos = map_pos
-    map_sh = []
-    for layer in range(3):
-        slots = struct.unpack_from(">128H", raw, pos)
-        pos += 128 * 2
-        map_sh.append(slots)
+    def read_pstr(buf, p):
+        slen = min(buf[p], 30)
+        s = buf[p + 1:p + 1 + slen]
+        return s + bytes(31 - len(s)), p + 31
 
-    map1 = raw[pos:pos + 300 * 14]
-    pos += 300 * 14
-    map2 = raw[pos:pos + 600 * 14]
-    pos += 600 * 14
-    map3 = raw[pos:pos + 600 * 15]
+    # 2. weaponPort[43]: 31(name) + 1(opnum) + 44(op[2][11]) + 2(cost) + 2(itemgr) + 2(poweruse) = 82 B
+    ports_blob = bytearray()
+    for _ in range(port_num + 1):
+        name, pos = read_pstr(raw, pos)
+        ports_blob.extend(name)
+        ports_blob.extend(raw[pos:pos + 51])
+        pos += 51
 
-    tile_table = shapes_dir[char_shape]
-    resolved = bytearray()
-    for layer in range(3):
-        for slot in range(72):
-            tid = map_sh[layer][slot]
-            if tid == 0 or tid > 600:
-                addr = blank_tile_xram if layer == 0 else 0
-            elif layer == 1 and slot == 71:
-                addr = 0
-            elif layer == 2 and slot >= 70:
-                addr = 0
-            else:
-                addr = tile_table[tid - 1]
-                if addr == 0 and layer == 0:
-                    addr = blank_tile_xram
-            resolved.extend(struct.pack("<I", addr))
+    # 3. special[47]: 31(name) + 2(itemgr) + 1(pwr) + 1(stype) + 2(wpn) = 37 B
+    special_blob = bytearray()
+    for _ in range(47):
+        name, pos = read_pstr(raw, pos)
+        special_blob.extend(name)
+        special_blob.extend(raw[pos:pos + 6])
+        pos += 6
+
+    # 4. powerSys[7]: 31(name) + 2(itemgr) + 1(power) + 1(speed) + 2(cost) = 37 B
+    power_blob = bytearray()
+    for _ in range(power_num + 1):
+        name, pos = read_pstr(raw, pos)
+        power_blob.extend(name)
+        power_blob.extend(raw[pos:pos + 6])
+        pos += 6
+
+    # 5. ships[14]: 31(name) + 2(shipgr) + 2(itemgr) + 1(ani) + 1(spd) + 1(dmg) + 2(cost) + 1(bigship) = 41 B
+    ships_blob = bytearray()
+    for _ in range(ship_num + 1):
+        name, pos = read_pstr(raw, pos)
+        ships_blob.extend(name)
+        ships_blob.extend(raw[pos:pos + 10])
+        pos += 10
+
+    # 6. options[31]: 31(name) + 1(pwr) + 2(itemgr) + 2(cost) + 1(tr) + 1(option) + 1(opspd) +
+    #                 1(ani) + 40(gr[20]) + 1(wport) + 2(wpnum) + 1(ammo) + 1(stop) + 1(icongr) = 86 B
+    options_blob = bytearray()
+    for _ in range(opt_num + 1):
+        name, pos = read_pstr(raw, pos)
+        options_blob.extend(name)
+        options_blob.extend(raw[pos:pos + 55])
+        pos += 55
+
+    # 7. shields[11]: 31(name) + 1(tpwr) + 1(mpwr) + 2(itemgr) + 2(cost) = 37 B
+    shields_blob = bytearray()
+    for _ in range(shield_num + 1):
+        name, pos = read_pstr(raw, pos)
+        shields_blob.extend(name)
+        shields_blob.extend(raw[pos:pos + 6])
+        pos += 6
+
+    # 8. enemyDat[851]: 77 bytes each (file layout is already packed little-endian!)
+    enemy_size = (enemy_num + 1) * 77
+    enemies_blob = raw[pos:pos + enemy_size]
+    pos += enemy_size
 
     return {
-        "char_map": char_map,
-        "char_shape": char_shape,
-        "map_x": map_x,
-        "map_x2": map_x2,
-        "map_x3": map_x3,
-        "tile_xram": bytes(resolved),  # 3 x 72 x 4 = 864 B
-        "map1": map1,
-        "map2": map2,
-        "map3": map3,
+        "weapons": bytes(weapons_blob),
+        "ports": bytes(ports_blob),
+        "special": bytes(special_blob),
+        "power": bytes(power_blob),
+        "ships": bytes(ships_blob),
+        "options": bytes(options_blob),
+        "shields": bytes(shields_blob),
+        "enemies": bytes(enemies_blob),
     }
+
+
+def parse_all_episode_levels(data_dir: Path, shapes_dir: dict, blank_tile_xram: int):
+    """Parse every level across tyrian1.lvl .. tyrian4.lvl."""
+    episodes = []
+    ep4_item_raw = None
+    ep4_item_pos = 0
+
+    for ep in range(1, MAX_EPISODES + 1):
+        raw = find_ci(data_dir, f"tyrian{ep}.lvl").read_bytes()
+        lvl_num = struct.unpack_from("<H", raw, 0)[0]
+        lvl_pos = struct.unpack_from(f"<{lvl_num}I", raw, 2)
+        if ep == 4:
+            ep4_item_raw = raw
+            ep4_item_pos = lvl_pos[lvl_num - 1]
+
+        levels = []
+        pair_count = lvl_num // 2
+        for k in range(pair_count):
+            ev_pos = lvl_pos[k * 2]
+            map_pos = lvl_pos[k * 2 + 1]
+            char_map = chr(raw[ev_pos])
+            char_shape = chr(raw[ev_pos + 1]).lower()
+            map_x, map_x2, map_x3 = struct.unpack_from("<HHH", raw, ev_pos + 2)
+            p = ev_pos + 8
+            enemy_max = struct.unpack_from("<H", raw, p)[0]
+            p += 2
+            level_enemies = raw[p:p + enemy_max * 2]
+            p += enemy_max * 2
+            max_event = struct.unpack_from("<H", raw, p)[0]
+            p += 2
+            # Events are already 11 bytes each: u16 time, u8 type, s16 dat, s16 dat2, s8 d3, s8 d5, s8 d6, u8 d4
+            # Append one sentinel event with eventtime = 65500
+            events_blob = raw[p:p + max_event * 11] + struct.pack("<HBhhbbbB", 65500, 0, 0, 0, 0, 0, 0, 0)
+
+            mp = map_pos
+            map_sh = []
+            for layer in range(3):
+                slots = struct.unpack_from(">128H", raw, mp)
+                mp += 128 * 2
+                map_sh.append(slots)
+
+            map1 = raw[mp:mp + 300 * 14]
+            mp += 300 * 14
+            map2 = raw[mp:mp + 600 * 14]
+            mp += 600 * 14
+            map3 = raw[mp:mp + 600 * 15]
+
+            tile_table = shapes_dir[char_shape]
+            resolved = bytearray()
+            for layer in range(3):
+                for slot in range(72):
+                    tid = map_sh[layer][slot]
+                    if tid == 0 or tid > 600:
+                        addr = blank_tile_xram if layer == 0 else 0
+                    elif layer == 1 and slot == 71:
+                        addr = 0
+                    elif layer == 2 and slot >= 70:
+                        addr = 0
+                    else:
+                        addr = tile_table[tid - 1]
+                        if addr == 0 and layer == 0:
+                            addr = blank_tile_xram
+                    resolved.extend(struct.pack("<I", addr))
+
+            levels.append({
+                "char_map": char_map,
+                "char_shape": char_shape,
+                "shape_idx": SHAPES_CHARS.index(char_shape),
+                "map_x": map_x,
+                "map_x2": map_x2,
+                "map_x3": map_x3,
+                "enemy_max": enemy_max,
+                "level_enemies": level_enemies,
+                "max_event": max_event,
+                "events": events_blob,
+                "tile_xram": bytes(resolved),
+                "map1": map1,
+                "map2": map2,
+                "map3": map3,
+            })
+        episodes.append(levels)
+
+    return episodes, (ep4_item_raw, ep4_item_pos)
 
 
 def save_preview_png(path: Path, width: int, height: int, pixels: bytes, pal_rgba: bytes):
@@ -446,21 +572,60 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
     spr2_dir_xram = alloc(bytes(spr2_top_dir))
     cursor = align256(cursor)
 
-    # 6. Pre-parsed Episode 1 Mission 1 ("TYRIAN", lvl_file_num = 5) for Phase 2 test
-    e1l1 = parse_level_maps(data_dir, "tyrian1.lvl", 5, shapes_dir, blank_tile_xram)
-    e1l1_tiles_xram = alloc(e1l1["tile_xram"])
+    # 6. Pre-parsed levels across ALL 4 episodes (maps, events, resolved tile tables)
+    episodes, (ep4_raw, ep4_pos) = parse_all_episode_levels(data_dir, shapes_dir, blank_tile_xram)
+    level_dir_blob = bytearray()
+    total_levels = 0
+    for ep_idx in range(MAX_EPISODES):
+        ep_levels = episodes[ep_idx]
+        for lvl_idx in range(MAX_LEVELS_PER_EP):
+            if lvl_idx < len(ep_levels):
+                lv = ep_levels[lvl_idx]
+                t_addr  = alloc(lv["tile_xram"])
+                m1_addr = alloc(lv["map1"])
+                m2_addr = alloc(lv["map2"])
+                m3_addr = alloc(lv["map3"])
+                ev_addr = alloc(lv["events"])
+                en_addr = alloc(lv["level_enemies"]) if lv["level_enemies"] else 0
+                level_dir_blob.extend(struct.pack(
+                    "<IIIIIIHHHHHBB",
+                    t_addr, m1_addr, m2_addr, m3_addr, ev_addr, en_addr,
+                    lv["map_x"], lv["map_x2"], lv["map_x3"],
+                    lv["max_event"], lv["enemy_max"],
+                    lv["shape_idx"], 1
+                ))
+                total_levels += 1
+            else:
+                level_dir_blob.extend(bytes(36))
     cursor = align256(cursor)
-    e1l1_map1_xram = alloc(e1l1["map1"])
-    cursor = align256(cursor)
-    e1l1_map2_xram = alloc(e1l1["map2"])
-    cursor = align256(cursor)
-    e1l1_map3_xram = alloc(e1l1["map3"])
+    level_dir_xram = alloc(bytes(level_dir_blob))
     cursor = align256(cursor)
 
-    # 7. Structured raw game files (levels, scripts, datacubes, hdt, credits, demos)
+    # 6b. Structured item/weapon/enemy databases: Set 0 (Ep 1-3 tyrian.hdt) + Set 1 (Ep 4)
+    hdt_raw = find_ci(data_dir, "tyrian.hdt").read_bytes()
+    hdt_item_pos = struct.unpack_from("<I", hdt_raw, 0)[0]
+    db_ep13 = parse_item_database(hdt_raw, hdt_item_pos)
+    db_ep4  = parse_item_database(ep4_raw, ep4_pos)
+
+    db_addrs = []
+    for db in (db_ep13, db_ep4):
+        d_map = {}
+        for key in ("weapons", "ports", "special", "power", "ships", "options", "shields", "enemies"):
+            d_map[key] = alloc(db[key])
+            cursor = align256(cursor)
+        db_addrs.append(d_map)
+
+    # 6c. Map Tyrian's 1-based shapeFile[1..34] -> Sprite2 bank ID (0xFF if missing)
+    shape_file_map = []
+    for ch in SHAPE_FILE_CHARS:
+        if ch in NEWSH_CHARS:
+            shape_file_map.append(5 + NEWSH_CHARS.index(ch))
+        else:
+            shape_file_map.append(0xFF)
+
+    # 7. Structured raw text/script/demo files
     raw_files = [
         "tyrian.hdt", "tyrian.cdt",
-        "tyrian1.lvl", "tyrian2.lvl", "tyrian3.lvl", "tyrian4.lvl",
         "levels1.dat", "levels2.dat", "levels3.dat", "levels4.dat",
         "cubetxt1.dat", "cubetxt2.dat", "cubetxt3.dat", "cubetxt4.dat",
         "demo.1", "demo.2", "demo.3", "demo.4", "demo.5",
@@ -500,14 +665,31 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         "#define TYR_BANK_EXPLOSIONS   11u /* newsh6.shp */",
         "#define TYR_BANK_NEWSH_BASE   5u",
         "",
-        "/* Pre-parsed E1L1 map for HAL scrolling verification */",
-        f"#define TYR_E1L1_TILES_XRAM   0x{e1l1_tiles_xram:06X}UL",
-        f"#define TYR_E1L1_MAP1_XRAM    0x{e1l1_map1_xram:06X}UL",
-        f"#define TYR_E1L1_MAP2_XRAM    0x{e1l1_map2_xram:06X}UL",
-        f"#define TYR_E1L1_MAP3_XRAM    0x{e1l1_map3_xram:06X}UL",
-        f"#define TYR_E1L1_MAPX         {e1l1['map_x']}u",
-        f"#define TYR_E1L1_MAPX2        {e1l1['map_x2']}u",
-        f"#define TYR_E1L1_MAPX3        {e1l1['map_x3']}u",
+        "/* Level directory (4 episodes x 24 levels x 36 B) */",
+        f"#define TYR_LEVEL_DIR_XRAM    0x{level_dir_xram:06X}UL",
+        f"#define TYR_LEVELS_PER_EP     {MAX_LEVELS_PER_EP}u",
+        f"#define TYR_TOTAL_LEVELS      {total_levels}u",
+        "",
+        "/* Item / weapon / enemy databases (Set 0 = Ep 1-3, Set 1 = Ep 4) */",
+        f"#define TYR_DB0_WEAPONS_XRAM  0x{db_addrs[0]['weapons']:06X}UL",
+        f"#define TYR_DB0_PORTS_XRAM    0x{db_addrs[0]['ports']:06X}UL",
+        f"#define TYR_DB0_SPECIAL_XRAM  0x{db_addrs[0]['special']:06X}UL",
+        f"#define TYR_DB0_POWER_XRAM    0x{db_addrs[0]['power']:06X}UL",
+        f"#define TYR_DB0_SHIPS_XRAM    0x{db_addrs[0]['ships']:06X}UL",
+        f"#define TYR_DB0_OPTIONS_XRAM  0x{db_addrs[0]['options']:06X}UL",
+        f"#define TYR_DB0_SHIELDS_XRAM  0x{db_addrs[0]['shields']:06X}UL",
+        f"#define TYR_DB0_ENEMIES_XRAM  0x{db_addrs[0]['enemies']:06X}UL",
+        f"#define TYR_DB1_WEAPONS_XRAM  0x{db_addrs[1]['weapons']:06X}UL",
+        f"#define TYR_DB1_PORTS_XRAM    0x{db_addrs[1]['ports']:06X}UL",
+        f"#define TYR_DB1_SPECIAL_XRAM  0x{db_addrs[1]['special']:06X}UL",
+        f"#define TYR_DB1_POWER_XRAM    0x{db_addrs[1]['power']:06X}UL",
+        f"#define TYR_DB1_SHIPS_XRAM    0x{db_addrs[1]['ships']:06X}UL",
+        f"#define TYR_DB1_OPTIONS_XRAM  0x{db_addrs[1]['options']:06X}UL",
+        f"#define TYR_DB1_SHIELDS_XRAM  0x{db_addrs[1]['shields']:06X}UL",
+        f"#define TYR_DB1_ENEMIES_XRAM  0x{db_addrs[1]['enemies']:06X}UL",
+        "",
+        "/* 1-based Tyrian shapeFile[1..34] -> Sprite2 bank ID table */",
+        "#define TYR_SHAPEFILE_BANKS { " + ", ".join(str(x) for x in shape_file_map) + " }",
         "",
         "/* Picture XRAM addresses (1-based Tyrian pic ID -> index id-1) */",
     ]
@@ -528,9 +710,8 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
 
     print(
         f"  tyr_pack: {len(pals)} palettes, {len(pics)} pics, HUD (242 tiles), {total_bg_tiles} bg tiles, "
-        f"{spr1_count} spr1, {spr2_count} spr2 ({len(spr2_banks)} banks), {len(raw_files)} data files -> "
-        f"{(cursor - XRAM_ASSETS_BASE) / (1024 * 1024):.2f} MB XRAM "
-        f"(ends at ${cursor:06X})"
+        f"{spr1_count} spr1, {spr2_count} spr2 ({len(spr2_banks)} banks), {total_levels} levels, "
+        f"2 item DBs -> {(cursor - XRAM_ASSETS_BASE) / (1024 * 1024):.2f} MB XRAM (ends at ${cursor:06X})"
     )
 
     if write_previews:

@@ -5,8 +5,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Resident entry point: hardware checks, UCI REU auto-loader, IRQ setup,
- * and overlay dispatch.
+ * and Episode 1 Mission 1 ("TYRIAN") launcher via OVL_LOADER + OVL_PLAY.
  */
+#include "game/tyr_data.h"
 #include "hal/c64_io.h"
 #include "hal/overlay.h"
 #include "hal/vicx.h"
@@ -16,7 +17,8 @@
 static const char REU_SIG[17] = "OPENTYRIAN-VX01!";
 
 extern uint8_t ovl_menu_boot_test(void);
-extern void    ovl_play_e1l1_bench(void);
+extern bool    ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player);
+extern uint8_t ovl_play_mission(void);
 
 static void halt_msg(const char *line1, const char *line2)
 {
@@ -46,7 +48,6 @@ int main(void)
 
     c64u_turbo_enable();
 
-    /* If REU image is not already loaded, attempt automatic UCI load on C64 Ultimate */
     if (!reu_check_sig(REU_SIG))
     {
         c64_print(2, 3, "LOADING OPENTYRIAN.REU VIA UCI...");
@@ -54,13 +55,23 @@ int main(void)
             halt_msg("OPENTYRIAN.REU NOT LOADED", "ENABLE UCI OR PRELOAD 16 MB REU");
     }
 
-    /* Unmap KERNAL ($01 = $35), start CIA cycle probes & VIC-X frame IRQ */
     sys_init();
+    tyr_srand(0x1995u);
 
-    /* Launch Phase 2 live E1L1 3-layer parallax + sprite + HUD showcase via OVL_PLAY */
-    if (!ovl_load(OVL_ID_PLAY))
-        halt_msg("OVL_PLAY LOAD FAILED", "CHECK OPENTYRIAN.REU");
+    /* Phase 3: Load Episode 1, Mission 1 ("TYRIAN", lvlFileNum = 5) via OVL_LOADER */
+    bool first = true;
+    for (;;)
+    {
+        if (!ovl_load(OVL_ID_LOADER))
+            halt_msg("OVL_LOADER LOAD FAILED", "CHECK OPENTYRIAN.REU");
 
-    ovl_play_e1l1_bench();
-    return 0;
+        if (!ovl_loader_load_level(1u, 5u, first))
+            halt_msg("LEVEL LOAD FAILED", "CHECK TYRIAN1.LVL DATA");
+        first = false;
+
+        if (!ovl_load(OVL_ID_PLAY))
+            halt_msg("OVL_PLAY LOAD FAILED", "CHECK OPENTYRIAN.REU");
+
+        (void)ovl_play_mission();
+    }
 }

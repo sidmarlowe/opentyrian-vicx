@@ -1,0 +1,235 @@
+/*
+ * OpenTyrian for C64 Ultimate / VIC-X
+ * Copyright (C) 2026 [Author]
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * Resident XRAM database accessors, cached lookups, and entity pools.
+ */
+#include "game/tyr_data.h"
+#include "hal/vicx.h"
+#include "tyr_assets.h"
+
+#include <string.h>
+
+/* Shared resident BSS entity pools ($A000-$CFFF) */
+tyr_game_state_t g_state;
+tyr_player_t     g_player[2];
+tyr_enemy_t      g_enemies[TYR_MAX_ENEMIES];
+uint8_t          g_enemy_avail[TYR_MAX_ENEMIES];
+tyr_pshot_t      g_pshots[TYR_MAX_PSHOTS];
+uint8_t          g_pshot_avail[TYR_MAX_PSHOTS];
+tyr_eshot_t      g_eshots[TYR_MAX_ESHOTS];
+uint8_t          g_eshot_avail[TYR_MAX_ESHOTS];
+tyr_explosion_t  g_explosions[TYR_MAX_EXPLOSIONS];
+
+/* Staging-area tables ($E000-$FFF0, right after dma_stage[193]) */
+__attribute__((section(".staging"))) uint32_t    g_bg_tiles[3][72];
+__attribute__((section(".staging"))) uint8_t     g_map1_strip[9][14];
+__attribute__((section(".staging"))) uint8_t     g_map2_strip[9][14];
+__attribute__((section(".staging"))) uint8_t     g_map3_strip[9][15];
+__attribute__((section(".staging"))) tyr_event_t g_event_win[TYR_EVENT_WIN_SIZE];
+
+static const uint8_t shapefile_to_bank[34] = TYR_SHAPEFILE_BANKS;
+
+static uint16_t event_win_base = 0xFFFFu;
+static uint16_t cached_edef_id = 0xFFFFu;
+static tyr_enemy_def_t cached_edef;
+
+static uint16_t prng_state = 0xACE1u;
+
+static inline bool use_ep4_db(void)
+{
+    return g_state.episode == 4u;
+}
+
+void tyr_get_level_entry(uint8_t episode, uint8_t lvl_num, tyr_level_dir_entry_t *out)
+{
+    if (episode < 1u || episode > 4u || lvl_num < 1u || lvl_num > TYR_LEVELS_PER_EP)
+    {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    uint32_t idx = ((uint32_t)(episode - 1u) * TYR_LEVELS_PER_EP) + (uint32_t)(lvl_num - 1u);
+    reu_read(out, TYR_LEVEL_DIR_XRAM + idx * sizeof(*out), sizeof(*out));
+}
+
+void tyr_get_weapon(uint16_t id, tyr_weapon_t *out)
+{
+    if (id > 780u) id = 0u;
+    uint32_t base = use_ep4_db() ? TYR_DB1_WEAPONS_XRAM : TYR_DB0_WEAPONS_XRAM;
+    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+}
+
+void tyr_get_weapon_port(uint8_t id, tyr_weapon_port_t *out)
+{
+    if (id > 42u) id = 0u;
+    uint32_t base = use_ep4_db() ? TYR_DB1_PORTS_XRAM : TYR_DB0_PORTS_XRAM;
+    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+}
+
+void tyr_get_ship(uint8_t id, tyr_ship_t *out)
+{
+    if (id > 13u) id = 1u;
+    uint32_t base = use_ep4_db() ? TYR_DB1_SHIPS_XRAM : TYR_DB0_SHIPS_XRAM;
+    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+}
+
+void tyr_get_shield(uint8_t id, tyr_shield_t *out)
+{
+    if (id > 10u) id = 1u;
+    uint32_t base = use_ep4_db() ? TYR_DB1_SHIELDS_XRAM : TYR_DB0_SHIELDS_XRAM;
+    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+}
+
+void tyr_get_power(uint8_t id, tyr_power_t *out)
+{
+    if (id > 6u) id = 1u;
+    uint32_t base = use_ep4_db() ? TYR_DB1_POWER_XRAM : TYR_DB0_POWER_XRAM;
+    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+}
+
+void tyr_get_enemy_def(uint16_t id, tyr_enemy_def_t *out)
+{
+    if (id > 850u) id = 0u;
+    if (id != cached_edef_id)
+    {
+        uint32_t base = use_ep4_db() ? TYR_DB1_ENEMIES_XRAM : TYR_DB0_ENEMIES_XRAM;
+        reu_read(&cached_edef, base + (uint32_t)id * sizeof(cached_edef), sizeof(cached_edef));
+        cached_edef_id = id;
+    }
+    *out = cached_edef;
+}
+
+uint16_t tyr_get_enemy_graphic(uint16_t enemy_type, uint8_t cycle_1based)
+{
+    if (enemy_type > 850u)
+        return 0;
+    if (enemy_type != cached_edef_id)
+    {
+        uint32_t base = use_ep4_db() ? TYR_DB1_ENEMIES_XRAM : TYR_DB0_ENEMIES_XRAM;
+        reu_read(&cached_edef, base + (uint32_t)enemy_type * sizeof(cached_edef), sizeof(cached_edef));
+        cached_edef_id = enemy_type;
+    }
+    if (cycle_1based < 1u || cycle_1based > 20u)
+        cycle_1based = 1u;
+    return cached_edef.egraphic[cycle_1based - 1u];
+}
+
+void tyr_event_win_reset(void)
+{
+    event_win_base = 0xFFFFu;
+    cached_edef_id = 0xFFFFu;
+}
+
+const tyr_event_t *tyr_get_event(uint16_t idx)
+{
+    if (idx > g_state.lvl.max_event)
+        idx = g_state.lvl.max_event;
+
+    if (event_win_base == 0xFFFFu || idx < event_win_base ||
+        idx >= (uint16_t)(event_win_base + TYR_EVENT_WIN_SIZE))
+    {
+        event_win_base = idx;
+        uint16_t avail = (uint16_t)((g_state.lvl.max_event + 1u) - event_win_base);
+        if (avail > TYR_EVENT_WIN_SIZE)
+            avail = TYR_EVENT_WIN_SIZE;
+        reu_read(g_event_win,
+                 g_state.lvl.events_xram + (uint32_t)event_win_base * sizeof(tyr_event_t),
+                 (uint16_t)(avail * sizeof(tyr_event_t)));
+    }
+    return &g_event_win[idx - event_win_base];
+}
+
+void tyr_set_enemy_bank(uint8_t slot, uint8_t shape_file_id)
+{
+    if (slot >= 4u)
+        return;
+    g_state.enemy_bank_ids[slot] = shape_file_id;
+    if (shape_file_id == 0u || shape_file_id > 34u)
+    {
+        g_state.enemy_banks[slot].table_xram = 0;
+        g_state.enemy_banks[slot].count = 0;
+        return;
+    }
+    uint8_t bank_id = shapefile_to_bank[shape_file_id - 1u];
+    if (bank_id == 0xFFu)
+    {
+        g_state.enemy_banks[slot].table_xram = 0;
+        g_state.enemy_banks[slot].count = 0;
+        return;
+    }
+    asset_get_spr2_bank(bank_id, &g_state.enemy_banks[slot]);
+}
+
+uint32_t tyr_get_enemy_spr_addr(uint8_t bank_slot, uint16_t spr_idx_1based)
+{
+    const spr2_bank_info_t *b = NULL;
+    if (bank_slot < 4u)
+        b = &g_state.enemy_banks[bank_slot];
+    else if (bank_slot == 4u)
+        b = &g_state.bank_shots1;
+    else if (bank_slot == 5u)
+        b = &g_state.bank_ships;
+    else if (bank_slot == 6u)
+        b = &g_state.bank_powerups;
+    else if (bank_slot == 7u)
+        b = &g_state.bank_coins;
+    else if (bank_slot == 8u)
+        b = &g_state.bank_shots2;
+    else
+        b = &g_state.bank_explosions;
+
+    if (!b || b->table_xram == 0 || spr_idx_1based == 0)
+        return 0;
+    return asset_get_spr2_addr(b, spr_idx_1based);
+}
+
+void tyr_srand(uint16_t seed)
+{
+    prng_state = seed ? seed : 0xACE1u;
+}
+
+uint16_t tyr_rand16(void)
+{
+    /* Fast 16-bit Galois LFSR */
+    uint16_t lsb = prng_state & 1u;
+    prng_state >>= 1;
+    if (lsb)
+        prng_state ^= 0xB400u;
+    return prng_state;
+}
+
+uint8_t tyr_rand_mod(uint8_t mod)
+{
+    if (mod <= 1u)
+        return 0;
+    return (uint8_t)(tyr_rand16() % mod);
+}
+
+/* Quarter-wave sine table (0..63 -> 0..127) */
+static const uint8_t qsin[65] = {
+      0,   3,   6,   9,  12,  16,  19,  22,  25,  28,  31,  34,  37,  40,  43,  46,
+     49,  51,  54,  57,  60,  63,  65,  68,  71,  73,  76,  78,  81,  83,  85,  88,
+     90,  92,  94,  96,  98, 100, 102, 104, 106, 107, 109, 111, 112, 113, 115, 116,
+    117, 118, 120, 121, 122, 122, 123, 124, 125, 125, 126, 126, 126, 127, 127, 127,
+    127
+};
+
+int8_t tyr_sin8(uint8_t angle)
+{
+    uint8_t q = angle >> 6;
+    uint8_t i = angle & 63u;
+    switch (q)
+    {
+    case 0: return (int8_t)qsin[i];
+    case 1: return (int8_t)qsin[64u - i];
+    case 2: return (int8_t)(-(int8_t)qsin[i]);
+    default: return (int8_t)(-(int8_t)qsin[64u - i]);
+    }
+}
+
+int8_t tyr_cos8(uint8_t angle)
+{
+    return tyr_sin8((uint8_t)(angle + 64u));
+}

@@ -114,8 +114,10 @@ def build_code(mos_bin: Path):
         SRC / "hal" / "vicx_hal.c",
         SRC / "hal" / "c64_io.c",
         SRC / "hal" / "vicx_blit.c",
+        SRC / "game" / "tyr_data.c",
         SRC / "main.c",
         SRC / "ovl_menu.c",
+        SRC / "ovl_loader.c",
         SRC / "ovl_play.c",
     ]
 

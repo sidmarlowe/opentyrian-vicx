@@ -1,0 +1,153 @@
+/*
+ * OpenTyrian for C64 Ultimate / VIC-X
+ * Copyright (C) The OpenTyrian Development Team
+ * Copyright (C) 2026 [Author]
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * OVL_LOADER ($044000 -> runtime $4000): Dynamic level & player setup for
+ * any level across all 4 episodes (tyrian1..4.lvl + tyrian.hdt / Ep 4 DB).
+ */
+#include "game/tyr_data.h"
+#include "hal/c64_io.h"
+#include "hal/overlay.h"
+#include "hal/vicx.h"
+#include "hal/vicx_blit.h"
+#include "tyr_assets.h"
+
+#include <string.h>
+
+SEC_OVL_LOADER static void init_default_player(tyr_player_t *p, uint8_t ship_id,
+                                               uint8_t front_port, uint8_t rear_port)
+{
+    tyr_ship_t   ship;
+    tyr_shield_t shld;
+    tyr_power_t  pwr;
+
+    memset(p, 0, sizeof(*p));
+    tyr_get_ship(ship_id, &ship);
+    tyr_get_shield(1u, &shld); /* Structural Field */
+    tyr_get_power(1u, &pwr);   /* Standard Generator */
+
+    p->x            = 120;
+    p->y            = 140;
+    p->last_x       = 120;
+    p->last_y       = 140;
+    p->armor_max    = ship.dmg;
+    p->armor        = ship.dmg;
+    p->shield_max   = (uint8_t)(shld.mpwr * 2u);
+    if (p->shield_max > 28u) p->shield_max = 28u;
+    if (p->shield_max < 10u) p->shield_max = 10u;
+    p->shield       = p->shield_max;
+    p->is_alive     = 1u;
+    p->ship_id      = ship_id;
+    p->ship_gr      = ship.shipgraphic;
+    p->front_port   = front_port;
+    p->front_power  = 1u;
+    p->rear_port    = rear_port;
+    p->rear_power   = 1u;
+    p->power_max    = 60u;
+    p->power_level  = 60u;
+    p->power_speed  = (pwr.speed > 0) ? (uint8_t)pwr.speed : 2u;
+    p->cash         = 0;
+    p->score        = 0;
+}
+
+SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player)
+{
+    tyr_level_dir_entry_t lv;
+    tyr_get_level_entry(episode, lvl_num, &lv);
+    if (!lv.valid)
+        return false;
+
+    /* Preserve player across levels unless reset_player is true */
+    g_state.episode   = episode;
+    g_state.level_num = lvl_num;
+    g_state.difficulty = 2u; /* Normal */
+    g_state.lvl       = lv;
+
+    /* Reset entity pools */
+    memset(g_enemy_avail, 1, sizeof(g_enemy_avail)); /* 1 = slot available (OpenTyrian convention) */
+    memset(g_enemies, 0, sizeof(g_enemies));
+    memset(g_pshot_avail, 0, sizeof(g_pshot_avail));
+    memset(g_eshot_avail, 0, sizeof(g_eshot_avail));
+    memset(g_explosions, 0, sizeof(g_explosions));
+
+    /* Load static Sprite2 bank directories */
+    asset_get_spr2_bank(TYR_BANK_SHOTS1,     &g_state.bank_shots1);
+    asset_get_spr2_bank(TYR_BANK_SHIPS,      &g_state.bank_ships);
+    asset_get_spr2_bank(TYR_BANK_POWERUPS,   &g_state.bank_powerups);
+    asset_get_spr2_bank(TYR_BANK_COINS,      &g_state.bank_coins);
+    asset_get_spr2_bank(TYR_BANK_SHOTS2,     &g_state.bank_shots2);
+    asset_get_spr2_bank(TYR_BANK_EXPLOSIONS, &g_state.bank_explosions);
+
+    for (uint8_t i = 0; i < 4u; ++i)
+    {
+        g_state.enemy_bank_ids[i] = 0;
+        g_state.enemy_banks[i].table_xram = 0;
+        g_state.enemy_banks[i].count = 0;
+    }
+
+    /* Load this level's 3x72 resolved background tile XRAM addresses (864 B) */
+    reu_read(g_bg_tiles, lv.tiles_xram, sizeof(g_bg_tiles));
+
+    /* Initialize scroll positions (Tyrian starts at bottom of maps and scrolls up!) */
+    g_state.cur_loc       = 0;
+    g_state.event_loc     = 0;
+    g_state.map_y         = 292u;
+    g_state.map_y2        = 592u;
+    g_state.map_y3        = 592u;
+    g_state.back_pos      = 0;
+    g_state.back_pos2     = 0;
+    g_state.back_pos3     = 0;
+    g_state.back_move     = 1u;
+    g_state.back_move2    = 2u;
+    g_state.back_move3    = 3u;
+    g_state.map1_delay    = 1u;
+    g_state.map1_delay_max = 1u;
+    g_state.map2_delay    = 1u;
+    g_state.map2_delay_max = 1u;
+    g_state.bg2_over      = 0u;
+    g_state.bg3_over      = 0u;
+    g_state.stop_bg       = 0u;
+    g_state.stop_bg_num   = 0u;
+    g_state.star_active   = 0u;
+    g_state.star_speed    = 1;
+    g_state.map_x_ofs     = 0;
+
+    g_state.enemies_active     = 1u;
+    g_state.force_events       = 0u;
+    g_state.small_enemy_adjust = 0u;
+    g_state.end_level          = 0u;
+    g_state.really_end_level   = 0u;
+    g_state.level_end_timer    = 0u;
+    g_state.return_loc         = 0u;
+    memset(g_state.global_flags, 0, sizeof(g_state.global_flags));
+    g_state.boss_link          = 0u;
+    g_state.boss_max_hp        = 0u;
+    g_state.boss_cur_hp        = 0u;
+    g_state.total_enemies      = 0u;
+    g_state.enemies_killed     = 0u;
+
+    tyr_event_win_reset();
+
+    if (reset_player)
+    {
+        /* Ship 1 = USP Talon, Port 1 = Pulse-Cannon, Port 0 = none */
+        init_default_player(&g_player[0], 1u, 1u, 0u);
+        g_player[1].is_alive = 0u;
+    }
+    else
+    {
+        g_player[0].x = 120;
+        g_player[0].y = 140;
+        g_player[0].shield = g_player[0].shield_max;
+        g_player[0].is_alive = 1u;
+    }
+
+    /* Configure Gameplay VRAM mode (double-buffered 264x184 + Layer 1 TILE8 HUD) */
+    vicx_mode_gameplay(TYR_HUD_MAP_XRAM, TYR_HUD_TILES_XRAM);
+    vicx_load_palette_xram(TYR_PAL_BASE_XRAM);
+
+    return true;
+}

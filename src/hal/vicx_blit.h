@@ -34,7 +34,7 @@
 #define VRAM_MENU_DMALIST  0x0FA00UL /*  1,536 B (48 descs) */
 
 /* Maximum descriptors staged in C64 RAM ($E000) before automatic mid-frame flush */
-#define DMA_BATCH_MAX      220u
+#define DMA_BATCH_MAX      192u
 
 /* Opaque dark-black index used for HUD wells on Layer 1 TILE8 */
 #define HUD_OPAQUE_BLACK   0x01u
