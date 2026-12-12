@@ -301,29 +301,30 @@ static uint16_t dst_row_ofs(uint8_t y)
 }
 
 __attribute__((noinline))
-static void emit_2d_blit(uint8_t op, int16_t x, int16_t y, uint8_t w, uint8_t h,
-                         uint32_t xram_src, uint8_t src_stride)
+static void emit_2d_blit(uint8_t op, int16_t x, int16_t y, uint16_t w, uint8_t h,
+                         uint32_t xram_src, uint16_t src_stride)
 {
     if (xram_src == 0)
         return;
 
-    uint8_t cw = w;
-    uint8_t ch = h;
+    uint16_t cw = w;
+    uint8_t  ch = h;
 
     /* Fast path: ~85% of tiles & sprites lie completely inside the viewport */
     if ((uint16_t)x > (uint16_t)(cur_clip_w - w) ||
         (uint16_t)y > (uint16_t)(cur_clip_h - h))
     {
-        int16_t icw = w;
+        int16_t icw = (int16_t)w;
         int16_t ich = h;
-        uint8_t sx = 0, sy = 0;
-        if (x < 0) { sx = (uint8_t)(-x); icw += x; x = 0; }
+        uint16_t sx = 0;
+        uint8_t  sy = 0;
+        if (x < 0) { sx = (uint16_t)(-x); icw += x; x = 0; }
         if (y < 0) { sy = (uint8_t)(-y); ich += y; y = 0; }
         if (x + icw > (int16_t)cur_clip_w) icw = (int16_t)cur_clip_w - x;
         if (y + ich > (int16_t)cur_clip_h) ich = (int16_t)cur_clip_h - y;
         if (icw <= 0 || ich <= 0)
             return;
-        cw = (uint8_t)icw;
+        cw = (uint16_t)icw;
         ch = (uint8_t)ich;
         xram_src += sx;
         if (sy != 0)
@@ -354,12 +355,12 @@ static void emit_2d_blit(uint8_t op, int16_t x, int16_t y, uint8_t w, uint8_t h,
     p[7]  = d1;
     p[8]  = d2;
     p[9]  = 0u;
-    p[10] = cw;
-    p[11] = 0u;
+    p[10] = (uint8_t)cw;
+    p[11] = (uint8_t)(cw >> 8);
     p[12] = ch;
     p[13] = 0u;
-    p[14] = src_stride;
-    p[15] = 0u;
+    p[14] = (uint8_t)src_stride;
+    p[15] = (uint8_t)(src_stride >> 8);
     p[16] = (uint8_t)cur_dst_stride;
     p[17] = (uint8_t)(cur_dst_stride >> 8);
     p[18] = 0u;
@@ -370,13 +371,13 @@ static void emit_2d_blit(uint8_t op, int16_t x, int16_t y, uint8_t w, uint8_t h,
 void blit_rect_copy_clip(int16_t x, int16_t y, uint8_t w, uint8_t h,
                          uint32_t xram_src, uint16_t src_stride)
 {
-    emit_2d_blit(VICX_DMA_COPY, x, y, w, h, xram_src, (uint8_t)src_stride);
+    emit_2d_blit(VICX_DMA_COPY, x, y, w, h, xram_src, src_stride);
 }
 
 void blit_rect_masked_clip(int16_t x, int16_t y, uint8_t w, uint8_t h,
                            uint32_t xram_src, uint16_t src_stride)
 {
-    emit_2d_blit(VICX_DMA_MASKED, x, y, w, h, xram_src, (uint8_t)src_stride);
+    emit_2d_blit(VICX_DMA_MASKED, x, y, w, h, xram_src, src_stride);
 }
 
 void blit_fill_clip(int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t color)
@@ -432,8 +433,8 @@ void blit_spr1(int16_t x, int16_t y, uint8_t table, uint8_t index)
     reu_read(&info, TYR_SPR1_DIR_XRAM + ofs, sizeof(info));
     if (info.xram_addr == 0 || info.width == 0 || info.height == 0)
         return;
-    emit_2d_blit(VICX_DMA_MASKED, x, y, (uint8_t)info.width, (uint8_t)info.height,
-                 info.xram_addr, (uint8_t)info.width);
+    emit_2d_blit(VICX_DMA_MASKED, x, y, info.width, (uint8_t)info.height,
+                 info.xram_addr, info.width);
 }
 
 static bool get_font_glyph(uint8_t font, uint8_t style, char ch, spr1_info_t *out)

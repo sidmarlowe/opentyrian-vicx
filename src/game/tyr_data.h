@@ -70,4 +70,8 @@ uint8_t  tyr_rand_mod(uint8_t mod);
 int8_t   tyr_sin8(uint8_t angle);
 int8_t   tyr_cos8(uint8_t angle);
 
+/* Authentic demo.1..5 keystream playback */
+void     tyr_demo_init(uint32_t xram_pos, uint16_t len);
+bool     tyr_demo_step(int8_t *dx, int8_t *dy, bool *firing);
+
 #endif /* GAME_TYR_DATA_H */

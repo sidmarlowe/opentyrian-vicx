@@ -232,7 +232,10 @@ typedef enum {
     APP_SHOP      = 1,
     APP_PLAY      = 2,
     APP_DESTRUCT  = 3,
-    APP_JUKEBOX   = 4
+    APP_JUKEBOX   = 4,
+    APP_CREDITS   = 5,
+    APP_ENDING    = 6,
+    APP_DEMO      = 7
 } app_state_t;
 
 typedef enum {
@@ -420,6 +423,11 @@ typedef struct {
     spr2_bank_info_t bank_coins;        /* sheet 11 */
     spr2_bank_info_t bank_shots2;       /* sheet 12 */
     spr2_bank_info_t bank_explosions;   /* newsh6 */
+
+    /* Demo playback state (demo.1..5) */
+    uint8_t  demo_mode;
+    uint8_t  demo_num;
+    uint8_t  demo_song;
 } tyr_game_state_t;
 
 /* SID music directory entry packed in XRAM (40 bytes) */

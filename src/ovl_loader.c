@@ -57,6 +57,50 @@ SEC_OVL_LOADER static void init_default_player(tyr_player_t *p, uint8_t ship_id,
 
 SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player)
 {
+    /* Special mode: episode == 0 loads authentic demo.1..5 (lvl_num = 1..5) */
+    if (episode == 0u)
+    {
+        static const uint32_t demo_xram[5] = {
+            TYR_FILE_DEMO_1_XRAM, TYR_FILE_DEMO_2_XRAM, TYR_FILE_DEMO_3_XRAM,
+            TYR_FILE_DEMO_4_XRAM, TYR_FILE_DEMO_5_XRAM
+        };
+        static const uint16_t demo_len[5] = {
+            (uint16_t)TYR_FILE_DEMO_1_LEN, (uint16_t)TYR_FILE_DEMO_2_LEN,
+            (uint16_t)TYR_FILE_DEMO_3_LEN, (uint16_t)TYR_FILE_DEMO_4_LEN,
+            (uint16_t)TYR_FILE_DEMO_5_LEN
+        };
+        uint8_t di = (lvl_num >= 1u && lvl_num <= 5u) ? (uint8_t)(lvl_num - 1u) : 0u;
+        uint8_t hdr[30];
+        reu_read(hdr, demo_xram[di], 30u);
+
+        episode = hdr[0];
+        lvl_num = hdr[11];
+        reset_player = false;
+
+        memset(&g_player[0], 0, sizeof(g_player[0]));
+        g_player[0].front_port  = hdr[12];
+        g_player[0].rear_port   = hdr[13];
+        g_player[0].opt_left    = hdr[15];
+        g_player[0].opt_right   = hdr[16];
+        g_player[0].power_id    = hdr[17] ? hdr[17] : 1u;
+        g_player[0].shield_id   = hdr[21] ? hdr[21] : 1u;
+        g_player[0].ship_id     = hdr[23] ? hdr[23] : 1u;
+        g_player[0].front_power = hdr[24] ? hdr[24] : 1u;
+        g_player[0].rear_power  = hdr[25] ? hdr[25] : 1u;
+        g_player[0].is_alive    = 1u;
+
+        g_state.two_player = 0u;
+        g_state.game_mode  = GMODE_ARCADE_1P;
+        g_state.demo_mode  = 1u;
+        g_state.demo_song  = (hdr[29] > 0u) ? (uint8_t)(hdr[29] - 1u) : 0u;
+        tyr_srand(0x1995u);
+        tyr_demo_init(demo_xram[di] + 30u, (uint16_t)(demo_len[di] - 30u));
+    }
+    else
+    {
+        g_state.demo_mode = 0u;
+    }
+
     tyr_level_dir_entry_t lv;
     tyr_get_level_entry(episode, lvl_num, &lv);
     if (!lv.valid)

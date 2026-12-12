@@ -24,7 +24,8 @@ extern uint8_t ovl_menu_run(void);
 extern uint8_t ovl_shop_run(void);
 extern bool    ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player);
 extern uint8_t ovl_play_mission(void);
-extern uint8_t ovl_extras_jukebox(void);
+extern uint8_t ovl_destruct_run(void);
+extern uint8_t ovl_extras_run(uint8_t mode);
 
 static void halt_msg(const char *line1, const char *line2)
 {
@@ -36,6 +37,13 @@ static void halt_msg(const char *line1, const char *line2)
         c64_print(2, 12, line2);
     for (;;)
         ;
+}
+
+__attribute__((noinline))
+static void must_ovl(ovl_id_t id)
+{
+    if (!ovl_load(id))
+        halt_msg("OVERLAY LOAD FAILED", "CHECK OPENTYRIAN.REU");
 }
 
 #if defined(TYR_BOOT_SHOP) || defined(TYR_BOOT_PLAY)
@@ -96,6 +104,15 @@ int main(void)
     app_state_t state = APP_PLAY;
 #elif defined(TYR_BOOT_JUKEBOX)
     app_state_t state = APP_JUKEBOX;
+#elif defined(TYR_BOOT_DESTRUCT)
+    app_state_t state = APP_DESTRUCT;
+#elif defined(TYR_BOOT_CREDITS)
+    app_state_t state = APP_CREDITS;
+#elif defined(TYR_BOOT_ENDING)
+    app_state_t state = APP_ENDING;
+#elif defined(TYR_BOOT_DEMO)
+    g_state.demo_num = TYR_BOOT_DEMO;
+    app_state_t state = APP_DEMO;
 #else
     app_state_t state = APP_MENU;
 #endif
@@ -104,14 +121,12 @@ int main(void)
     {
         if (state == APP_MENU)
         {
-            if (!ovl_load(OVL_ID_MENU))
-                halt_msg("OVL_MENU LOAD FAILED", "CHECK OPENTYRIAN.REU");
+            must_ovl(OVL_ID_MENU);
             state = (app_state_t)ovl_menu_run();
         }
         else if (state == APP_SHOP)
         {
-            if (!ovl_load(OVL_ID_SHOP))
-                halt_msg("OVL_SHOP LOAD FAILED", "CHECK OPENTYRIAN.REU");
+            must_ovl(OVL_ID_SHOP);
             state = (app_state_t)ovl_shop_run();
         }
         else if (state == APP_PLAY)
@@ -124,13 +139,11 @@ int main(void)
                 tyr_get_mission(g_state.episode, 0u, &m);
             }
 
-            if (!ovl_load(OVL_ID_LOADER))
-                halt_msg("OVL_LOADER LOAD FAILED", "CHECK OPENTYRIAN.REU");
+            must_ovl(OVL_ID_LOADER);
             if (!ovl_loader_load_level(g_state.episode, m.lvl_file_num, false))
                 halt_msg("LEVEL LOAD FAILED", "CHECK LEVEL DATA");
 
-            if (!ovl_load(OVL_ID_PLAY))
-                halt_msg("OVL_PLAY LOAD FAILED", "CHECK OPENTYRIAN.REU");
+            must_ovl(OVL_ID_PLAY);
             sid_play_song(m.song_id);
             uint8_t cleared = ovl_play_mission();
 
@@ -149,8 +162,8 @@ int main(void)
                 tyr_get_mission(g_state.episode, g_state.mission_idx, &next_m);
                 if (!next_m.valid)
                 {
-                    /* Episode completed! Return to Title Menu */
-                    state = APP_MENU;
+                    /* Episode completed! Play Ep 3 ending FMV or scrolling Credits */
+                    state = (g_state.episode == 3u) ? APP_ENDING : APP_CREDITS;
                 }
                 else
                 {
@@ -162,15 +175,33 @@ int main(void)
                 state = (g_state.game_mode == GMODE_STORY) ? APP_SHOP : APP_MENU;
             }
         }
-        else if (state == APP_JUKEBOX)
+        else if (state == APP_DEMO)
         {
-            if (!ovl_load(OVL_ID_EXTRAS))
-                halt_msg("OVL_EXTRAS LOAD FAILED", "CHECK OPENTYRIAN.REU");
-            state = (app_state_t)ovl_extras_jukebox();
+            must_ovl(OVL_ID_LOADER);
+            if (!ovl_loader_load_level(0u, g_state.demo_num, false))
+            {
+                state = APP_MENU;
+                continue;
+            }
+            must_ovl(OVL_ID_PLAY);
+            sid_play_song(g_state.demo_song);
+            (void)ovl_play_mission();
+            g_state.demo_mode = 0u;
+            state = APP_MENU;
+        }
+        else if (state == APP_DESTRUCT)
+        {
+            must_ovl(OVL_ID_DESTRUCT);
+            state = (app_state_t)ovl_destruct_run();
+        }
+        else if (state == APP_JUKEBOX || state == APP_CREDITS || state == APP_ENDING)
+        {
+            must_ovl(OVL_ID_EXTRAS);
+            uint8_t em = (state == APP_CREDITS) ? 1u : ((state == APP_ENDING) ? 2u : 0u);
+            state = (app_state_t)ovl_extras_run(em);
         }
         else
         {
-            /* APP_DESTRUCT wired in Phase 6 */
             state = APP_MENU;
         }
     }

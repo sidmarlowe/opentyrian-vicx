@@ -264,13 +264,23 @@ SEC_OVL_MENU static void setup_new_game(uint8_t mode, uint8_t ep, uint8_t diff)
 
 SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
 {
-    static const char *const main_items[6] = {
+    static const char *const main_items[7] = {
         "START NEW GAME",
         "LOAD GAME",
         "HIGH SCORES",
         "OPTIONS",
         "JUKEBOX",
-        "DESTRUCT!"
+        "DESTRUCT!",
+        "EXTRAS / DEMOS"
+    };
+    static const char *const extras_items[7] = {
+        "VIEW CREDITS",
+        "EPISODE 3 ENDING",
+        "DEMO 1: TYRIAN",
+        "DEMO 2: SAVARA",
+        "DEMO 3: SOH JIN",
+        "DEMO 4: MINES",
+        "DEMO 5: DELIANI"
     };
     static const char *const mode_items[4] = {
         "1 PLAYER FULL GAME",
@@ -291,7 +301,8 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
     vicx_mode_menu();
     sid_play_song(SONG_TITLE);
 
-    uint8_t sel = 0u;
+    uint8_t  sel = 0u;
+    uint16_t idle_frames = 0u;
     bool reload_title = true;
     bool dirty = true;
 
@@ -313,10 +324,10 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
             /* Original metallic TYRIAN title logo (PLANET_SHAPES, index 146) */
             blit_spr1(11, 4, TYR_SPR1_PLANETS, 146u);
 
-            for (uint8_t i = 0; i < 6u; ++i)
+            for (uint8_t i = 0; i < 7u; ++i)
             {
                 uint8_t st = (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
-                tyr_draw_text_center(160, (int16_t)(98 + i * 15), TYR_FONT_SMALL, st, true, main_items[i]);
+                tyr_draw_text_center(160, (int16_t)(90 + i * 14), TYR_FONT_SMALL, st, true, main_items[i]);
             }
             tyr_draw_text(4, 191, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "OPENTYRIAN VIC-X");
             blit_end_frame_flip();
@@ -324,15 +335,26 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
 
         sys_wait_frame();
         uint8_t nav = ui_poll_nav();
+        if (nav != 0u)
+        {
+            idle_frames = 0u;
+        }
+        else if (++idle_frames >= 600u)
+        {
+            /* Auto-launch next authentic Tyrian demo.1..5 attract playback after ~12s idle */
+            g_state.demo_num = (uint8_t)((g_state.demo_num % 5u) + 1u);
+            return APP_DEMO;
+        }
+
         if (nav & UI_UP)
         {
-            sel = (sel == 0u) ? 5u : (uint8_t)(sel - 1u);
+            sel = (sel == 0u) ? 6u : (uint8_t)(sel - 1u);
             sid_play_sfx(SFX_CURSOR);
             dirty = true;
         }
         else if (nav & UI_DOWN)
         {
-            sel = (uint8_t)((sel + 1u) % 6u);
+            sel = (uint8_t)((sel + 1u) % 7u);
             sid_play_sfx(SFX_CURSOR);
             dirty = true;
         }
@@ -380,6 +402,20 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
             else if (sel == 5u)
             {
                 return APP_DESTRUCT;
+            }
+            else if (sel == 6u)
+            {
+                uint8_t ex = run_list_menu("EXTRAS / DEMOS", extras_items, 7u, 0u);
+                if (ex == 0u)
+                    return APP_CREDITS;
+                if (ex == 1u)
+                    return APP_ENDING;
+                if (ex >= 2u && ex <= 6u)
+                {
+                    g_state.demo_num = (uint8_t)(ex - 1u);
+                    return APP_DEMO;
+                }
+                reload_title = true;
             }
         }
     }

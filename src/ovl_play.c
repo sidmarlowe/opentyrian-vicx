@@ -1536,15 +1536,12 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
     /* Rear mode indicator LED */
     hud_fill_rect(285u, 44u, 8u, 4u, 236u);
 
-    uint16_t frame = 0u;
-    bool     player_took_control = false;
-
     while (!g_state.really_end_level)
     {
         /* 1. Execute scheduled level events at current scroll location */
         process_events();
 
-        /* 2. Input & Player Movement (Port 2 Joystick + Keyboard, with attract autopilot) */
+        /* 2. Input & Player Movement (demo.1..5 keystream OR Port 2 Joystick + Keyboard) */
         tyr_player_t *p = &g_player[0];
         p->last_x = p->x;
         p->last_y = p->y;
@@ -1554,27 +1551,24 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         if (key_runstop())
             return 0u; /* Return to menu/shop */
         bool k_fire = key_space() || key_return();
-        if (joy != 0u || k_fire)
-            player_took_control = true;
 
         int8_t dx = 0, dy = 0;
         bool firing = false;
 
-        if (player_took_control)
+        if (g_state.demo_mode)
+        {
+            if (joy != 0u || k_fire)
+                return 0u;
+            if (!tyr_demo_step(&dx, &dy, &firing))
+                return 0u;
+        }
+        else
         {
             if (joy & JOY_LEFT)  dx = -4;
             if (joy & JOY_RIGHT) dx =  4;
             if (joy & JOY_UP)    dy = -4;
             if (joy & JOY_DOWN)  dy =  4;
             firing = ((joy & JOY_FIRE) != 0u) || k_fire;
-        }
-        else
-        {
-            /* Gentle showcase autopilot until the player touches joystick/keyboard */
-            int16_t target_x = (int16_t)(120 + (tyr_sin8((uint8_t)(frame * 2u)) >> 1));
-            if (p->x < target_x - 2) dx = 2;
-            else if (p->x > target_x + 2) dx = -2;
-            firing = true;
         }
 
         step_player_ship(p, dx, dy);
@@ -1759,7 +1753,6 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
                 g_state.really_end_level = 1u;
         }
 
-        frame++;
         sys_wait_tyrian_tick();
         blit_flip_front();
     }

@@ -5,8 +5,10 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * OVL_EXTRAS ($065000 -> runtime $5000): Tyrian SID Jukebox (all 41 tracks,
- * live Single/Dual-SID toggle, real-time 6-voice SID register visualizer).
+ * OVL_EXTRAS ($065000 -> runtime $5000):
+ *   mode 0: Tyrian SID Jukebox (all 41 tracks, live Single/Dual-SID toggle, visualizer)
+ *   mode 1: Scrolling Credits Viewer (decrypted tyrian.cdt)
+ *   mode 2: Episode 3 Ending Animation (all 111 frames of tyrend.anm via VIC-X DMA)
  */
 #include "game/tyr_data.h"
 #include "hal/c64_io.h"
@@ -19,6 +21,12 @@
 #include <string.h>
 
 #define JUK_VISIBLE_ROWS 7u
+#define CRD_VISIBLE_ROWS 14u
+
+typedef struct __attribute__((packed)) {
+    uint8_t style;     /* 0=silver, 1=gold, 2=blank */
+    char    text[47];
+} tyr_credit_line_t;
 
 static tyr_song_entry_t juk_cache[JUK_VISIBLE_ROWS];
 static uint8_t          juk_bar[6];
@@ -85,7 +93,7 @@ SEC_OVL_EXTRAS static void draw_visualizer_bars(void)
     }
 }
 
-SEC_OVL_EXTRAS_ENTRY uint8_t ovl_extras_jukebox(void)
+SEC_OVL_EXTRAS static uint8_t run_jukebox(void)
 {
     vicx_mode_menu();
     vicx_menu_load_pic(4u, true, true); /* pic #4: Tyrian planet + pal 8 */
@@ -221,4 +229,117 @@ SEC_OVL_EXTRAS_ENTRY uint8_t ovl_extras_jukebox(void)
             return APP_MENU;
         }
     }
+}
+
+SEC_OVL_EXTRAS static void run_credits(void)
+{
+    vicx_mode_menu();
+    vicx_menu_load_pic(4u, true, true); /* pic #4: Tyrian planet + pal 8 */
+    sid_play_song(SONG_END_LEVEL);
+
+    /* Use g_enemies scratch for 14-line scrolling window (14 * 48 = 672 B) */
+    tyr_credit_line_t *win = (tyr_credit_line_t *)g_enemies;
+    uint16_t total_px = (uint16_t)(TYR_CREDITS_COUNT * 16u + 216u);
+    uint16_t cached_top = 0xFFFFu;
+
+    for (uint16_t step = 0; step < total_px; ++step)
+    {
+        uint16_t top_line = (step >= 200u) ? (uint16_t)((step - 200u) / 16u) : 0u;
+        if (top_line != cached_top)
+        {
+            cached_top = top_line;
+            uint16_t n = CRD_VISIBLE_ROWS + 2u;
+            if (top_line + n > TYR_CREDITS_COUNT)
+                n = (top_line < TYR_CREDITS_COUNT) ? (uint16_t)(TYR_CREDITS_COUNT - top_line) : 0u;
+            if (n > 0u)
+                reu_read(win, TYR_CREDITS_XRAM + (uint32_t)top_line * sizeof(tyr_credit_line_t),
+                         (uint16_t)(n * sizeof(tyr_credit_line_t)));
+        }
+
+        /* Wait for VBlank BEFORE copying backdrop + blitting text for tear-free scroll */
+        sys_wait_frame();
+        vicx_menu_copy_backdrop_to_screen();
+        blit_begin_frame();
+        for (uint8_t i = 0; i < CRD_VISIBLE_ROWS + 2u; ++i)
+        {
+            uint16_t idx = (uint16_t)(top_line + i);
+            if (idx >= TYR_CREDITS_COUNT)
+                break;
+            int16_t py = (int16_t)(200 + (int16_t)(idx * 16u) - (int16_t)step);
+            if (py < -16 || py >= 200)
+                continue;
+            if (win[i].style == 2u || win[i].text[0] == '\0')
+                continue;
+            uint8_t st = (win[i].style == 1u) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
+            tyr_draw_text_center(160, py, TYR_FONT_SMALL, st, true, win[i].text);
+        }
+        blit_end_frame_flip();
+
+        uint8_t nav = ui_poll_nav();
+        if (nav & (UI_OK | UI_CANCEL))
+        {
+            sid_play_sfx(SFX_CLICK);
+            return;
+        }
+        sys_wait_frame();
+        if (ui_poll_nav() & (UI_OK | UI_CANCEL))
+        {
+            sid_play_sfx(SFX_CLICK);
+            return;
+        }
+    }
+}
+
+SEC_OVL_EXTRAS static void run_ending_fmv(void)
+{
+    vicx_mode_menu();
+    vicx_dma_fill_vram(VRAM_MENU_SCREEN, 64000u, 0u);
+    vicx_load_palette_xram(TYR_END_PAL_XRAM);
+    sid_play_song(SONG_END_LEVEL);
+
+    bool skipped = false;
+    for (uint16_t f = 0; f < TYR_END_FRAME_COUNT && !skipped; ++f)
+    {
+        uint32_t src = TYR_END_FRAMES_XRAM + ((uint32_t)f * 64000UL);
+        vicx_dma_copy_xram_to_vram(src, VRAM_MENU_SCREEN, 64000u);
+
+        /* ~17-20 fps DeluxePaint animation pacing */
+        for (uint8_t w = 0; w < 3u; ++w)
+        {
+            sys_wait_frame();
+            uint8_t nav = ui_poll_nav();
+            if (nav & (UI_OK | UI_CANCEL))
+            {
+                skipped = true;
+                break;
+            }
+        }
+    }
+
+    if (!skipped)
+    {
+        /* Brief hold on final frame before transitioning to scrolling credits */
+        for (uint8_t w = 0; w < 45u; ++w)
+        {
+            sys_wait_frame();
+            if (ui_poll_nav() & (UI_OK | UI_CANCEL))
+                break;
+        }
+        run_credits();
+    }
+}
+
+SEC_OVL_EXTRAS_ENTRY uint8_t ovl_extras_run(uint8_t mode)
+{
+    if (mode == 1u)
+    {
+        run_credits();
+        return APP_MENU;
+    }
+    if (mode == 2u)
+    {
+        run_ending_fmv();
+        return APP_MENU;
+    }
+    return run_jukebox();
 }

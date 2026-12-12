@@ -99,6 +99,169 @@ def recolor_font_glyph(pix: bytes, style: int) -> bytes:
     return bytes(out)
 
 
+def parse_credits(data_dir: Path):
+    """Decrypt tyrian.cdt into fixed 48-byte records: (u8 style, char text[47]).
+    style: 0 = silver, 1 = gold header, 2 = blank spacer line.
+    """
+    lines = decrypt_tyrian_lines(find_ci(data_dir, "tyrian.cdt").read_bytes())
+    out = bytearray()
+    for raw_ln in lines:
+        s = raw_ln.strip()
+        if not s or s == ".":
+            out.append(2)
+            out.extend(bytes(47))
+            continue
+        style = 0
+        if s[0] in ("M", "m", "*"):
+            style = 1
+            if s[0] in ("M", "m"):
+                s = s[1:].strip()
+        elif s[0] in ("P", "p", "H", "h", "T", "t"):
+            style = 0
+            s = s[1:].strip()
+        tb = s.upper().encode("ascii", "replace")[:46]
+        out.append(style)
+        out.extend(tb)
+        out.extend(bytes(47 - len(tb)))
+    return bytes(out), len(lines)
+
+
+def _decode_run_skip_dump(image: bytearray, rec: bytes):
+    """Exact port of OpenTyrian animlib.c decodeRunSkipDump()."""
+    pos = 0
+    n = len(rec)
+    wp = 0
+    img_len = len(image)
+    while pos < n:
+        op = rec[pos]
+        pos += 1
+        if op == 0:
+            if pos + 2 > n:
+                break
+            sz = rec[pos]
+            val = rec[pos + 1]
+            pos += 2
+            end = min(img_len, wp + sz)
+            image[wp:end] = bytes([val]) * (end - wp)
+            wp = end
+        elif op > 0x80:
+            wp = min(img_len, wp + (op - 0x80))
+        elif op < 0x80:
+            sz = op
+            end = min(img_len, wp + sz)
+            take = end - wp
+            image[wp:end] = rec[pos:pos + take]
+            pos += sz
+            wp = end
+        else:
+            if pos + 2 > n:
+                break
+            lop = struct.unpack_from("<H", rec, pos)[0]
+            pos += 2
+            if lop == 0:
+                return
+            elif lop >= 0xC000:
+                sz = lop - 0xC000
+                if pos >= n:
+                    break
+                val = rec[pos]
+                pos += 1
+                end = min(img_len, wp + sz)
+                image[wp:end] = bytes([val]) * (end - wp)
+                wp = end
+            elif lop < 0x8000:
+                wp = min(img_len, wp + lop)
+            else:
+                sz = lop - 0x8000
+                end = min(img_len, wp + sz)
+                take = end - wp
+                image[wp:end] = rec[pos:pos + take]
+                pos += sz
+                wp = end
+
+
+def decode_tyrend_anm(data_dir: Path, build_dir: Path):
+    """Decode DeluxePaint tyrend.anm (Ep 3 ending FMV) into RGBA palette (1 KB)
+    + sequential 320x200 raw frames for zero-CPU VIC-X DMA playback.
+    Cached in build/tyrend_cache.bin so rebuilds stay fast.
+    """
+    anm_path = find_ci(data_dir, "tyrend.anm")
+    cache_path = build_dir / "tyrend_cache.bin"
+    raw_size = anm_path.stat().st_size
+
+    if cache_path.exists():
+        try:
+            cb = cache_path.read_bytes()
+            if len(cb) >= 12 + 1024:
+                magic, sig_sz, fcount = struct.unpack_from("<4sII", cb, 0)
+                if magic == b"ANM1" and sig_sz == raw_size and len(cb) == 12 + 1024 + fcount * 64000:
+                    return cb[12:12 + 1024], cb[12 + 1024:], fcount
+        except Exception:
+            pass
+
+    raw = anm_path.read_bytes()
+    page_count, record_count = struct.unpack_from("<HI", raw, 6)
+
+    # Palette at offset 256: 256 x (B, G, R, pad) -> VIC-X (R, G, B, 0)
+    pal = bytearray(1024)
+    for i in range(256):
+        b, g, r, _ = raw[256 + i * 4:256 + i * 4 + 4]
+        if i == 0:
+            r = g = b = 0
+        pal[i * 4 + 0] = r
+        pal[i * 4 + 1] = g
+        pal[i * 4 + 2] = b
+        pal[i * 4 + 3] = 0
+
+    # Page descriptors at offset 256 + 1024 = 1280 (256 x 6 bytes)
+    page_descs = []
+    for i in range(256):
+        fr, rc, rsz = struct.unpack_from("<HHH", raw, 1280 + i * 6)
+        page_descs.append((fr, rc, rsz))
+
+    image = bytearray(64000)
+    frames_blob = bytearray()
+    total_frames = max(0, record_count - 1)
+
+    cur_first = 0
+    cur_count = 0
+    rec_sizes = []
+    rec_data = b""
+    rec_idx = 0
+    rec_ofs = 0
+
+    for record in range(total_frames):
+        if record < cur_first or (record - cur_first) >= cur_count:
+            for pi in range(page_count):
+                fr, rc, rsz = page_descs[pi]
+                if fr <= record < fr + rc:
+                    page_ofs = 0xB00 + (pi << 16)
+                    cur_first = fr
+                    cur_count = rc
+                    rec_sizes = list(struct.unpack_from(f"<{rc}H", raw, page_ofs + 8))
+                    rec_data = raw[page_ofs + 8 + 2 * rc:page_ofs + 8 + 2 * rc + rsz]
+                    rec_idx = 0
+                    rec_ofs = 0
+                    break
+
+        while record >= cur_first and cur_count > 0:
+            cur_first += 1
+            cur_count -= 1
+            rsz = rec_sizes[rec_idx] if rec_idx < len(rec_sizes) else 0
+            rec_idx += 1
+            rec = rec_data[rec_ofs:rec_ofs + rsz]
+            rec_ofs += rsz
+            if record > cur_first:
+                continue
+            if len(rec) > 4:
+                _decode_run_skip_dump(image, rec[4:])
+            frames_blob.extend(image)
+
+    fcount = len(frames_blob) // 64000
+    cache_path.write_bytes(struct.pack("<4sII", b"ANM1", raw_size, fcount) + bytes(pal) + bytes(frames_blob))
+    return bytes(pal), bytes(frames_blob), fcount
+
+
 def parse_episode_missions(data_dir: Path, ep: int, level_count: int):
     """Parse decrypted levels<ep>.dat into up to 16 sequential/branching missions
     with shop inventories and data cube IDs."""
@@ -910,6 +1073,17 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
     songs_dir_xram = alloc(bytes(songs_dir_blob))
     cursor = align256(cursor)
 
+    # 9. Decrypted credits (tyrian.cdt) & Episode 3 ending FMV (tyrend.anm)
+    credits_blob, credits_count = parse_credits(data_dir)
+    credits_xram = alloc(credits_blob)
+    cursor = align256(cursor)
+
+    end_pal, end_frames, end_frame_count = decode_tyrend_anm(data_dir, build_dir)
+    end_pal_xram = alloc(end_pal)
+    cursor = align256(cursor)
+    end_frames_xram = alloc(end_frames)
+    cursor = align256(cursor)
+
     # Emit C header with exact XRAM offsets for resident & overlays
     hdr = build_dir / "tyr_assets.h"
     lines = [
@@ -936,6 +1110,11 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         f"#define TYR_CUBES_PER_EP      {MAX_CUBES_PER_EP}u",
         f"#define TYR_SONGS_DIR_XRAM    0x{songs_dir_xram:06X}UL",
         f"#define TYR_SONG_COUNT        {len(songs)}u",
+        f"#define TYR_CREDITS_XRAM      0x{credits_xram:06X}UL",
+        f"#define TYR_CREDITS_COUNT     {credits_count}u",
+        f"#define TYR_END_PAL_XRAM      0x{end_pal_xram:06X}UL",
+        f"#define TYR_END_FRAMES_XRAM   0x{end_frames_xram:06X}UL",
+        f"#define TYR_END_FRAME_COUNT   {end_frame_count}u",
         "",
         "/* Sprite2 bank IDs: 0..4 = tyrian.shp sheets 8..12, 5..38 = newsh* */",
         "#define TYR_BANK_SHOTS1       0u  /* spriteSheet8 */",
@@ -944,6 +1123,7 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         "#define TYR_BANK_COINS        3u  /* spriteSheet11 */",
         "#define TYR_BANK_SHOTS2       4u  /* spriteSheet12 */",
         "#define TYR_BANK_EXPLOSIONS   11u /* newsh6.shp */",
+        f"#define TYR_BANK_DESTRUCT     {5 + NEWSH_CHARS.index('~')}u /* newsh~.shp */",
         "#define TYR_BANK_NEWSH_BASE   5u",
         "",
         "/* Level directory (4 episodes x 24 levels x 36 B) */",

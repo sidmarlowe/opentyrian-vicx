@@ -122,6 +122,7 @@ def build_code(mos_bin: Path):
         SRC / "ovl_shop.c",
         SRC / "ovl_loader.c",
         SRC / "ovl_play.c",
+        SRC / "ovl_destruct.c",
         SRC / "ovl_extras.c",
     ]
 

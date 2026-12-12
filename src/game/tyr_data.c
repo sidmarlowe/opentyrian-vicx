@@ -373,3 +373,51 @@ int8_t tyr_cos8(uint8_t angle)
 {
     return tyr_sin8((uint8_t)(angle + 64u));
 }
+
+/* --- Authentic OpenTyrian demo.1..5 keystream decoder (demo.c) --- */
+
+static uint32_t demo_pos = 0;
+static uint16_t demo_rem = 0;
+static uint16_t demo_wait = 0;
+static uint8_t  demo_keys = 0;
+
+void tyr_demo_init(uint32_t xram_pos, uint16_t len)
+{
+    demo_pos  = xram_pos;
+    demo_rem  = len;
+    demo_keys = 0u;
+    demo_wait = 0u;
+    if (demo_rem >= 2u)
+    {
+        uint8_t w[2];
+        reu_read(w, demo_pos, 2u);
+        demo_pos += 2u;
+        demo_rem -= 2u;
+        demo_wait = (uint16_t)(((uint16_t)w[0] << 8) | w[1]);
+    }
+}
+
+bool tyr_demo_step(int8_t *dx, int8_t *dy, bool *firing)
+{
+    while (demo_wait == 0u)
+    {
+        if (demo_rem < 3u)
+            return false;
+        uint8_t rec[3];
+        reu_read(rec, demo_pos, 3u);
+        demo_pos += 3u;
+        demo_rem -= 3u;
+        demo_keys = rec[0];
+        demo_wait = (uint16_t)(((uint16_t)rec[1] << 8) | rec[2]);
+    }
+    demo_wait--;
+
+    *dx = 0;
+    *dy = 0;
+    if (demo_keys & 0x01u) *dy = -4; /* UP */
+    if (demo_keys & 0x02u) *dy =  4; /* DOWN */
+    if (demo_keys & 0x04u) *dx = -4; /* LEFT */
+    if (demo_keys & 0x08u) *dx =  4; /* RIGHT */
+    *firing = (demo_keys & 0x10u) != 0u; /* FIRE */
+    return true;
+}
