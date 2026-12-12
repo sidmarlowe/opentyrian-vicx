@@ -29,6 +29,9 @@ static uint16_t cur_dst_stride = PLAY_STRIDE;
 static uint32_t cur_list_vram = VRAM_DMALIST;
 static uint16_t cur_batch_max = DMA_BATCH_MAX;
 static bool     gameplay_active = false;
+static uint16_t fps_start_irq = 0;
+static uint8_t  fps_frames = 0;
+static uint8_t  fps_last_shown = 0xFFu;
 
 static const uint32_t pic_xram_tbl[13] = {
     TYR_PIC_01_XRAM, TYR_PIC_02_XRAM, TYR_PIC_03_XRAM, TYR_PIC_04_XRAM,
@@ -134,6 +137,9 @@ void vicx_mode_gameplay(uint32_t hud_map_xram, uint32_t hud_tiles_xram)
     cur_batch_max = DMA_BATCH_MAX;
     dma_count = 0;
     memset(dma_stage, 0, sizeof(dma_stage));
+    fps_start_irq = irq_frames;
+    fps_frames = 0;
+    fps_last_shown = 0xFFu;
 
     VICX_CTRL = VICX_CTRL_L0 | VICX_CTRL_L1;
 }
@@ -308,10 +314,14 @@ static void emit_2d_blit(uint8_t op, int16_t x, int16_t y, uint16_t w, uint16_t 
         blit_flush();
 
     vicx_dma_desc_t *d = &dma_stage[dma_count++];
+    uint32_t src_addr = xram_src + (uint16_t)sx;
+    if (sy != 0)
+        src_addr += (uint16_t)((uint16_t)sy * src_stride);
+    uint16_t dst_ofs = (uint16_t)((uint16_t)y * cur_dst_stride) + (uint16_t)x;
     d->op      = op;
     d->flags   = VICX_DMA_SRC_XRAM | VICX_DMA_DST_VRAM | VICX_DMA_2D;
-    d->src     = xram_src + (uint32_t)((uint16_t)sy * src_stride + (uint16_t)sx);
-    d->dst     = cur_back_vram + ((uint32_t)(uint16_t)y * cur_dst_stride) + (uint16_t)x;
+    d->src     = src_addr;
+    d->dst     = cur_back_vram + dst_ofs;
     d->len     = (uint16_t)cw;
     d->height  = (uint16_t)ch;
     d->sstride = src_stride;
@@ -351,7 +361,7 @@ void blit_fill_clip(int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t color)
     d->op      = VICX_DMA_FILL;
     d->flags   = VICX_DMA_DST_VRAM | VICX_DMA_2D;
     d->src     = 0;
-    d->dst     = cur_back_vram + ((uint32_t)(uint16_t)y * cur_dst_stride) + (uint16_t)x;
+    d->dst     = cur_back_vram + (uint16_t)((uint16_t)y * cur_dst_stride) + (uint16_t)x;
     d->len     = (uint16_t)cw;
     d->height  = (uint16_t)ch;
     d->sstride = 0;
@@ -540,6 +550,73 @@ void hud_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t color
             px += span;
         }
     }
+}
+
+/* Compact 4x5 HUD glyphs: 0..9, 10='F', 11='P', 12='S' (4 bits/row in bits 3..0) */
+static const uint8_t hud_tiny_glyph[13][5] = {
+    { 0x6, 0x9, 0x9, 0x9, 0x6 }, /* 0 */
+    { 0x2, 0x6, 0x2, 0x2, 0x7 }, /* 1 */
+    { 0xE, 0x1, 0x6, 0x8, 0xF }, /* 2 */
+    { 0xE, 0x1, 0x6, 0x1, 0xE }, /* 3 */
+    { 0x9, 0x9, 0xF, 0x1, 0x1 }, /* 4 */
+    { 0xF, 0x8, 0xE, 0x1, 0xE }, /* 5 */
+    { 0x7, 0x8, 0xE, 0x9, 0x6 }, /* 6 */
+    { 0xF, 0x1, 0x2, 0x4, 0x4 }, /* 7 */
+    { 0x6, 0x9, 0x6, 0x9, 0x6 }, /* 8 */
+    { 0x6, 0x9, 0x7, 0x1, 0xE }, /* 9 */
+    { 0xF, 0x8, 0xE, 0x8, 0x8 }, /* F */
+    { 0xE, 0x9, 0xE, 0x8, 0x8 }, /* P */
+    { 0x7, 0x8, 0x6, 0x1, 0xE }, /* S */
+};
+
+static void hud_draw_tiny_glyph(uint16_t x, uint8_t gid)
+{
+    for (uint8_t r = 0; r < 5u; ++r)
+    {
+        uint8_t bits = hud_tiny_glyph[gid][r];
+        for (uint8_t c = 0; c < 4u; ++c)
+        {
+            hud_fill_rect((uint16_t)(x + c), (uint16_t)(120u + r), 1u, 1u,
+                          (bits & 8u) ? 205u : HUD_OPAQUE_BLACK);
+            bits <<= 1;
+        }
+    }
+}
+
+void hud_update_fps(void)
+{
+    fps_frames++;
+    uint16_t now = irq_frames;
+    uint16_t hz = sys_is_pal ? 50u : 60u;
+    if ((uint16_t)(now - fps_start_irq) < hz)
+        return;
+
+    uint8_t fps = fps_frames;
+    fps_start_irq = now;
+    fps_frames = 0;
+    if (fps > 99u)
+        fps = 99u;
+    if (fps == fps_last_shown)
+        return;
+
+    if (fps_last_shown == 0xFFu)
+    {
+        /* Draw static "FPS" label once inside the HUD sidebar well (x=268..314, y=118..126) */
+        hud_fill_rect(270u, 119u, 43u, 7u, HUD_OPAQUE_BLACK);
+        hud_draw_tiny_glyph(275u, 10u);
+        hud_draw_tiny_glyph(280u, 11u);
+        hud_draw_tiny_glyph(285u, 12u);
+    }
+    fps_last_shown = fps;
+
+    uint8_t tens = 0u;
+    while (fps >= 10u)
+    {
+        fps -= 10u;
+        tens++;
+    }
+    hud_draw_tiny_glyph(295u, tens);
+    hud_draw_tiny_glyph(300u, fps);
 }
 
 void asset_get_spr2_bank(uint8_t bank_id, spr2_bank_info_t *out)

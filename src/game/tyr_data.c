@@ -235,15 +235,21 @@ bool tyr_load_from_slot(uint8_t slot)
     return true;
 }
 
-void tyr_get_enemy_def(uint16_t id, tyr_enemy_def_t *out)
+__attribute__((noinline))
+static void load_cached_edef(uint16_t id)
 {
-    if (id > 850u) id = 0u;
     if (id != cached_edef_id)
     {
         uint32_t base = use_ep4_db() ? TYR_DB1_ENEMIES_XRAM : TYR_DB0_ENEMIES_XRAM;
         reu_read(&cached_edef, base + (uint32_t)id * sizeof(cached_edef), sizeof(cached_edef));
         cached_edef_id = id;
     }
+}
+
+void tyr_get_enemy_def(uint16_t id, tyr_enemy_def_t *out)
+{
+    if (id > 850u) id = 0u;
+    load_cached_edef(id);
     *out = cached_edef;
 }
 
@@ -251,12 +257,7 @@ uint16_t tyr_get_enemy_graphic(uint16_t enemy_type, uint8_t cycle_1based)
 {
     if (enemy_type > 850u)
         return 0;
-    if (enemy_type != cached_edef_id)
-    {
-        uint32_t base = use_ep4_db() ? TYR_DB1_ENEMIES_XRAM : TYR_DB0_ENEMIES_XRAM;
-        reu_read(&cached_edef, base + (uint32_t)enemy_type * sizeof(cached_edef), sizeof(cached_edef));
-        cached_edef_id = enemy_type;
-    }
+    load_cached_edef(enemy_type);
     if (cycle_1based < 1u || cycle_1based > 20u)
         cycle_1based = 1u;
     return cached_edef.egraphic[cycle_1based - 1u];

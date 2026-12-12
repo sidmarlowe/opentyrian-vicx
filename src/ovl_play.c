@@ -1340,6 +1340,7 @@ SEC_OVL_PLAY static void update_hud(void)
         if (bw > 0u)
             hud_fill_rect(120u, 189u, bw, 5u, 60u);
     }
+    hud_update_fps();
 }
 
 /* --- Starfield --- */
