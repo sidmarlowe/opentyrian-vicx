@@ -1,0 +1,22 @@
+# Build outputs
+build/
+*.o
+*.elf
+*.prg
+*.reu
+*.mgl
+*.map
+*.lbl
+*.png
+
+# Local toolchains and external game data (never committed)
+.tools/
+data/tyrian21/
+tyrian21/
+*.zip
+
+# Python & OS noise
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

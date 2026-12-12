@@ -1,0 +1,62 @@
+/*
+ * OpenTyrian for C64 Ultimate / VIC-X
+ * Copyright (C) 2026 [Author]
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * Core 6502 assembly primitives for VIC-X unlock, REU DMA, and C64U Turbo.
+ */
+
+.text
+
+/* void vicx_unlock(void) */
+.global vicx_unlock
+vicx_unlock:
+    sei
+    lda #0x56
+    sta 0xD06F
+    lda #0x58
+    sta 0xD06F
+    lda #0x21
+    sta 0xD06F
+    rts
+
+/* void vicx_lock(void) */
+.global vicx_lock
+vicx_lock:
+    lda #0x00
+    sta 0xD06F
+    rts
+
+/* void c64u_turbo_enable(void)
+ * Enables C64 Ultimate turbo registers ($D031 / $D030) when available.
+ */
+.global c64u_turbo_enable
+c64u_turbo_enable:
+    lda #0x01
+    sta 0xD030
+    lda #0x0F
+    sta 0xD031
+    rts
+
+/* void vicx_dma_wait(void) */
+.global vicx_dma_wait
+vicx_dma_wait:
+1:
+    lda 0xD05A
+    bmi 1b
+    rts
+
+/* void vicx_wait_vblank(void)
+ * Waits for raster line 251 (start of lower border / VBlank).
+ */
+.global vicx_wait_vblank
+vicx_wait_vblank:
+1:
+    lda 0xD011
+    bmi 1b
+2:
+    lda 0xD012
+    cmp #251
+    bne 2b
+    rts
