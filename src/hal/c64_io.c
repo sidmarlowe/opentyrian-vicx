@@ -67,6 +67,16 @@ void sys_wait_frame(void)
     sid_service();
 }
 
+__attribute__((noinline))
+static void credit_vblanks(uint16_t now)
+{
+    uint16_t elapsed = (uint16_t)(now - last_irq_frame);
+    last_irq_frame = now;
+    if (elapsed > 4u)
+        elapsed = 4u;
+    tick_accum += (uint16_t)(elapsed * 35u);
+}
+
 /* Fixed-point accumulator pacing logic to ~35 Hz on both PAL (50 Hz) and NTSC (60 Hz).
  * Each display frame adds 35; when accum >= hz (50 or 60), one Tyrian tick fires. */
 void sys_wait_tyrian_tick(void)
@@ -76,26 +86,15 @@ void sys_wait_tyrian_tick(void)
 
     /* Credit any VBlanks that occurred while rendering the current frame */
     if (entry_f != last_irq_frame)
-    {
-        uint16_t elapsed = (uint16_t)(entry_f - last_irq_frame);
-        last_irq_frame = entry_f;
-        if (elapsed > 4u)
-            elapsed = 4u;
-        tick_accum += (uint16_t)(elapsed * 35u);
-    }
+        credit_vblanks(entry_f);
 
     /* Always wait for a fresh VBlank edge (and until tick_accum >= hz) so
      * blit_flip_front() always runs inside VBlank with zero screen tearing. */
     do {
         sid_service();
         uint16_t now = irq_frames;
-        if (now == last_irq_frame)
-            continue;
-        uint16_t elapsed = (uint16_t)(now - last_irq_frame);
-        last_irq_frame = now;
-        if (elapsed > 4u)
-            elapsed = 4u;
-        tick_accum += (uint16_t)(elapsed * 35u);
+        if (now != last_irq_frame)
+            credit_vblanks(now);
     } while (last_irq_frame == entry_f || tick_accum < hz);
 
     tick_accum -= hz;
@@ -111,8 +110,7 @@ void probe_begin(void)
 void probe_mark(uint8_t stage)
 {
     uint16_t now = cia_timer_read();
-    if (stage < PROBE_STAGES)
-        probe_cycles[stage] = (uint16_t)(probe_last_t - now);
+    probe_cycles[stage] = (uint16_t)(probe_last_t - now);
     probe_last_t = now;
 }
 

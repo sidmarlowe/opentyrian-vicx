@@ -28,6 +28,7 @@ tyr_explosion_t  g_explosions[TYR_MAX_EXPLOSIONS];
 /* Staging-area tables ($E000-$FFF0, right after dma_stage[193]) */
 __attribute__((section(".staging"))) uint32_t    g_bg_tiles[3][72];
 __attribute__((section(".staging"))) uint8_t     g_bg2_opaque[72];
+__attribute__((section(".staging"))) uint8_t     g_bg3_opaque[72];
 __attribute__((section(".staging"))) uint8_t     g_map1_strip[9][14];
 __attribute__((section(".staging"))) uint8_t     g_map2_strip[9][14];
 __attribute__((section(".staging"))) uint8_t     g_map3_strip[9][15];
@@ -307,27 +308,21 @@ void tyr_set_enemy_bank(uint8_t slot, uint8_t shape_file_id)
     asset_get_spr2_bank(bank_id, &g_state.enemy_banks[slot]);
 }
 
-uint32_t tyr_get_enemy_spr_addr(uint8_t bank_slot, uint16_t spr_idx_1based)
+const spr2_bank_info_t *tyr_get_bank_ptr(uint8_t bank_slot)
 {
-    const spr2_bank_info_t *b = NULL;
     if (bank_slot < 4u)
-        b = &g_state.enemy_banks[bank_slot];
-    else if (bank_slot == 4u)
-        b = &g_state.bank_shots1;
-    else if (bank_slot == 5u)
-        b = &g_state.bank_ships;
-    else if (bank_slot == 6u)
-        b = &g_state.bank_powerups;
-    else if (bank_slot == 7u)
-        b = &g_state.bank_coins;
-    else if (bank_slot == 8u)
-        b = &g_state.bank_shots2;
-    else
-        b = &g_state.bank_explosions;
-
-    if (!b || b->table_xram == 0 || spr_idx_1based == 0)
-        return 0;
-    return asset_get_spr2_addr(b, spr_idx_1based);
+        return &g_state.enemy_banks[bank_slot];
+    if (bank_slot == 4u)
+        return &g_state.bank_shots1;
+    if (bank_slot == 5u)
+        return &g_state.bank_ships;
+    if (bank_slot == 6u)
+        return &g_state.bank_powerups;
+    if (bank_slot == 7u)
+        return &g_state.bank_coins;
+    if (bank_slot == 8u)
+        return &g_state.bank_shots2;
+    return &g_state.bank_explosions;
 }
 
 void tyr_srand(uint16_t seed)

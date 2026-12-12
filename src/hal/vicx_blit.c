@@ -18,16 +18,17 @@
 __attribute__((section(".staging")))
 static vicx_dma_desc_t dma_stage[DMA_BATCH_MAX + 1u];
 
-static uint16_t dma_count = 0;
+static uint8_t  dma_count = 0;
+static uint8_t *dma_ptr = (uint8_t *)dma_stage;
 static uint16_t frame_blit_total = 0;
 static uint16_t last_frame_blits = 0;
 static uint8_t  cur_back_buf = 0;
 static uint32_t cur_back_vram = VRAM_PLAY_BUF0;
 static uint16_t cur_clip_w = PLAY_W;
-static uint16_t cur_clip_h = PLAY_H;
+static uint8_t  cur_clip_h = PLAY_H;
 static uint16_t cur_dst_stride = PLAY_STRIDE;
 static uint32_t cur_list_vram = VRAM_DMALIST;
-static uint16_t cur_batch_max = DMA_BATCH_MAX;
+static uint8_t  cur_batch_max = DMA_BATCH_MAX;
 static bool     gameplay_active = false;
 static uint16_t fps_start_irq = 0;
 static uint8_t  fps_frames = 0;
@@ -79,6 +80,20 @@ static void set_layer1_tile8(uint32_t map_vram, uint32_t tile_vram)
     VICX_P0_DATA = 0;                                       /* +14 palbank */
 }
 
+/* Pre-initialize VRAM DMA list slots once so bytes +19..+31 (trans=0, next=$FF,
+ * +21..+31=0) stay permanently valid; blit_flush() then uploads only 19 bytes/desc. */
+__attribute__((noinline))
+static void init_vram_dmalist(uint32_t vram_addr, uint8_t max_descs)
+{
+    memset(dma_stage, 0, sizeof(dma_stage));
+    uint8_t *p = &dma_stage[0].next;
+    for (uint8_t i = 0; i <= max_descs; ++i, p += sizeof(vicx_dma_desc_t))
+        *p = VICX_DMA_NONE;
+    vicx_dma_run0(VICX_DMA_COPY, VICX_DMA_SRC_C64 | VICX_DMA_DST_VRAM,
+                  (uint16_t)dma_stage, vram_addr,
+                  (uint16_t)((uint16_t)(max_descs + 1u) << 5), 0);
+}
+
 void vicx_mode_menu(void)
 {
     vicx_dma_wait();
@@ -94,7 +109,8 @@ void vicx_mode_menu(void)
     cur_list_vram = VRAM_MENU_DMALIST;
     cur_batch_max = DMA_MENU_BATCH_MAX;
     dma_count = 0;
-    memset(dma_stage, 0, sizeof(dma_stage));
+    dma_ptr = (uint8_t *)dma_stage;
+    init_vram_dmalist(VRAM_MENU_DMALIST, DMA_MENU_BATCH_MAX);
 
     vicx_set_layer0_bitmap8(VRAM_MENU_SCREEN, 320u);
 
@@ -136,7 +152,8 @@ void vicx_mode_gameplay(uint32_t hud_map_xram, uint32_t hud_tiles_xram)
     cur_list_vram = VRAM_DMALIST;
     cur_batch_max = DMA_BATCH_MAX;
     dma_count = 0;
-    memset(dma_stage, 0, sizeof(dma_stage));
+    dma_ptr = (uint8_t *)dma_stage;
+    init_vram_dmalist(VRAM_DMALIST, DMA_BATCH_MAX);
     fps_start_irq = irq_frames;
     fps_frames = 0;
     fps_last_shown = 0xFFu;
@@ -178,21 +195,14 @@ void vicx_fade_palette_xram(uint32_t pal_xram, uint8_t steps, bool fade_in)
 
 void vicx_menu_copy_backdrop_to_screen(void)
 {
-    vicx_dma_desc_t d;
-    memset(&d, 0, sizeof(d));
-    d.op    = VICX_DMA_COPY;
-    d.flags = VICX_DMA_SRC_VRAM | VICX_DMA_DST_VRAM;
-    d.src   = VRAM_MENU_BACKDROP;
-    d.dst   = VRAM_MENU_SCREEN;
-    d.len   = 64000u;
-    d.next  = VICX_DMA_NONE;
-    vicx_dma_submit(0, &d);
-    vicx_dma_wait();
+    vicx_dma_run0(VICX_DMA_COPY, VICX_DMA_SRC_VRAM | VICX_DMA_DST_VRAM,
+                  VRAM_MENU_BACKDROP, VRAM_MENU_SCREEN, 64000u, 0);
 }
 
 void blit_begin_frame(void)
 {
     dma_count = 0;
+    dma_ptr = (uint8_t *)dma_stage;
     frame_blit_total = 0;
 }
 
@@ -202,33 +212,34 @@ void blit_flush(void)
         return;
 
     /* Append terminator descriptor (op = $FF stops VICX_DMA_LIST) */
-    dma_stage[dma_count].op = VICX_DMA_NONE;
-
-    uint16_t bytes = (uint16_t)((dma_count + 1u) << 5);
+    *dma_ptr = VICX_DMA_NONE;
 
     /* Ensure any previous DMA list has finished before overwriting VRAM_DMALIST */
     vicx_dma_wait();
 
-    /* Copy staged descriptors from C64 RAM ($E000) -> VRAM_DMALIST via Descriptor 0 */
+    /* 2D copy ONLY bytes +0..+18 (19 B/desc, stride 32) from C64 RAM -> VRAM_DMALIST.
+     * Bytes +19..+31 (trans=0, next=$FF, +21..+31=0) were pre-initialized once.
+     * Cuts 1-MHz C64-bus stall time by 41% vs full 32-byte linear copy. */
     vicx_p0_set(VICX_DMADESC, VICX_STEP_1);
-    VICX_P0_DATA = VICX_DMA_COPY;                           /* +0 op */
-    VICX_P0_DATA = VICX_DMA_SRC_C64 | VICX_DMA_DST_VRAM;    /* +1 flags */
-    VICX_P0_DATA = (uint8_t)((uint16_t)dma_stage & 0xFFu);  /* +2 src lo */
-    VICX_P0_DATA = (uint8_t)((uint16_t)dma_stage >> 8);     /* +3 src mid */
-    VICX_P0_DATA = 0;                                       /* +4 src hi */
-    VICX_P0_DATA = 0;                                       /* +5 src b3 */
-    VICX_P0_DATA = (uint8_t)(cur_list_vram & 0xFFu);        /* +6 dst lo */
-    VICX_P0_DATA = (uint8_t)((cur_list_vram >> 8) & 0xFFu); /* +7 dst mid */
-    VICX_P0_DATA = (uint8_t)((cur_list_vram >> 16) & 0xFFu);/* +8 dst hi */
-    VICX_P0_DATA = 0;                                       /* +9 dst b3 */
-    VICX_P0_DATA = (uint8_t)(bytes & 0xFFu);                /* +10 len lo */
-    VICX_P0_DATA = (uint8_t)(bytes >> 8);                   /* +11 len hi */
-    VICX_P0_DATA = 0; VICX_P0_DATA = 0;                     /* +12..13 height */
-    VICX_P0_DATA = 0; VICX_P0_DATA = 0;                     /* +14..15 sstride */
-    VICX_P0_DATA = 0; VICX_P0_DATA = 0;                     /* +16..17 dstride */
-    VICX_P0_DATA = 0;                                       /* +18 fill */
-    VICX_P0_DATA = 0;                                       /* +19 trans */
-    VICX_P0_DATA = VICX_DMA_NONE;                           /* +20 next */
+    VICX_P0_DATA = VICX_DMA_COPY;                                      /* +0 op */
+    VICX_P0_DATA = VICX_DMA_SRC_C64 | VICX_DMA_DST_VRAM | VICX_DMA_2D; /* +1 flags */
+    VICX_P0_DATA = (uint8_t)((uint16_t)dma_stage & 0xFFu);             /* +2 src lo */
+    VICX_P0_DATA = (uint8_t)((uint16_t)dma_stage >> 8);                /* +3 src mid */
+    VICX_P0_DATA = 0;                                                  /* +4 src hi */
+    VICX_P0_DATA = 0;                                                  /* +5 src b3 */
+    VICX_P0_DATA = (uint8_t)(cur_list_vram & 0xFFu);                   /* +6 dst lo */
+    VICX_P0_DATA = (uint8_t)((cur_list_vram >> 8) & 0xFFu);            /* +7 dst mid */
+    VICX_P0_DATA = (uint8_t)((cur_list_vram >> 16) & 0xFFu);           /* +8 dst hi */
+    VICX_P0_DATA = 0;                                                  /* +9 dst b3 */
+    VICX_P0_DATA = 19u;                                                /* +10 len lo */
+    VICX_P0_DATA = 0u;                                                 /* +11 len hi */
+    VICX_P0_DATA = (uint8_t)(dma_count + 1u);                          /* +12 height lo */
+    VICX_P0_DATA = 0u;                                                 /* +13 height hi */
+    VICX_P0_DATA = 32u; VICX_P0_DATA = 0u;                             /* +14..15 sstride */
+    VICX_P0_DATA = 32u; VICX_P0_DATA = 0u;                             /* +16..17 dstride */
+    VICX_P0_DATA = 0;                                                  /* +18 fill */
+    VICX_P0_DATA = 0;                                                  /* +19 trans */
+    VICX_P0_DATA = VICX_DMA_NONE;                                      /* +20 next */
 
     VICX_DMA_CMD = 0;
     vicx_dma_wait();
@@ -243,6 +254,7 @@ void blit_flush(void)
 
     frame_blit_total += dma_count;
     dma_count = 0;
+    dma_ptr = (uint8_t *)dma_stage;
 }
 
 void blit_end_frame_finish(void)
@@ -279,75 +291,92 @@ uint16_t blit_last_frame_count(void)
 }
 
 __attribute__((noinline))
-static uint16_t dst_row_ofs(uint16_t y)
+static uint16_t dst_row_ofs(uint8_t y)
 {
     /* Fast shift-add for both 264 (playfield: 256+8) and 320 (menu: 256+64) */
+    uint16_t hi = (uint16_t)y << 8;
     if (cur_dst_stride == PLAY_STRIDE)
-        return (uint16_t)((y << 8) + (y << 3));
-    return (uint16_t)((y << 8) + (y << 6));
+        return (uint16_t)(hi + ((uint16_t)y << 3));
+    return (uint16_t)(hi + ((uint16_t)y << 6));
 }
 
 __attribute__((noinline))
-static void emit_2d_blit(uint8_t op, int16_t x, int16_t y, uint16_t w, uint16_t h,
-                         uint32_t xram_src, uint16_t src_stride)
+static void emit_2d_blit(uint8_t op, int16_t x, int16_t y, uint8_t w, uint8_t h,
+                         uint32_t xram_src, uint8_t src_stride)
 {
     if (xram_src == 0)
         return;
 
-    int16_t sx = 0, sy = 0;
-    int16_t cw = (int16_t)w;
-    int16_t ch = (int16_t)h;
+    uint8_t cw = w;
+    uint8_t ch = h;
 
-    if (x < 0)
+    /* Fast path: ~85% of tiles & sprites lie completely inside the viewport */
+    if ((uint16_t)x > (uint16_t)(cur_clip_w - w) ||
+        (uint16_t)y > (uint16_t)(cur_clip_h - h))
     {
-        sx = -x;
-        cw += x;
-        x = 0;
+        int16_t icw = w;
+        int16_t ich = h;
+        uint8_t sx = 0, sy = 0;
+        if (x < 0) { sx = (uint8_t)(-x); icw += x; x = 0; }
+        if (y < 0) { sy = (uint8_t)(-y); ich += y; y = 0; }
+        if (x + icw > (int16_t)cur_clip_w) icw = (int16_t)cur_clip_w - x;
+        if (y + ich > (int16_t)cur_clip_h) ich = (int16_t)cur_clip_h - y;
+        if (icw <= 0 || ich <= 0)
+            return;
+        cw = (uint8_t)icw;
+        ch = (uint8_t)ich;
+        xram_src += sx;
+        if (sy != 0)
+            xram_src += (uint16_t)((uint16_t)sy * src_stride);
     }
-    if (y < 0)
-    {
-        sy = -y;
-        ch += y;
-        y = 0;
-    }
-    if (x + cw > (int16_t)cur_clip_w)
-        cw = (int16_t)cur_clip_w - x;
-    if (y + ch > (int16_t)cur_clip_h)
-        ch = (int16_t)cur_clip_h - y;
-
-    if (cw <= 0 || ch <= 0)
-        return;
 
     if (dma_count >= cur_batch_max)
         blit_flush();
 
-    vicx_dma_desc_t *d = &dma_stage[dma_count++];
-    uint32_t src_addr = xram_src + (uint16_t)sx;
-    if (sy != 0)
-        src_addr += (uint16_t)((uint16_t)sy * src_stride);
-    d->op      = op;
-    d->flags   = VICX_DMA_SRC_XRAM | VICX_DMA_DST_VRAM | VICX_DMA_2D;
-    d->src     = src_addr;
-    d->dst     = cur_back_vram + dst_row_ofs((uint16_t)y) + (uint16_t)x;
-    d->len     = (uint16_t)cw;
-    d->height  = (uint16_t)ch;
-    d->sstride = src_stride;
-    d->dstride = cur_dst_stride;
-    d->fill    = 0;
-    d->trans   = 0;
-    d->next    = VICX_DMA_NONE;
+    uint16_t ofs = (uint16_t)(dst_row_ofs((uint8_t)y) + (uint16_t)x);
+    uint8_t d1 = (uint8_t)(ofs >> 8);
+    uint8_t d2 = 0u;
+    if (cur_back_buf)
+    {
+        uint16_t hi = (uint16_t)d1 + 0xBEu; /* VRAM_PLAY_BUF1 = 0x0BE00 */
+        d1 = (uint8_t)hi;
+        d2 = (uint8_t)(hi >> 8);
+    }
+
+    uint8_t *p = dma_ptr;
+    p[0]  = op;
+    p[1]  = VICX_DMA_SRC_XRAM | VICX_DMA_DST_VRAM | VICX_DMA_2D;
+    p[2]  = (uint8_t)xram_src;
+    p[3]  = (uint8_t)(xram_src >> 8);
+    p[4]  = (uint8_t)(xram_src >> 16);
+    p[5]  = 0u;
+    p[6]  = (uint8_t)ofs;
+    p[7]  = d1;
+    p[8]  = d2;
+    p[9]  = 0u;
+    p[10] = cw;
+    p[11] = 0u;
+    p[12] = ch;
+    p[13] = 0u;
+    p[14] = src_stride;
+    p[15] = 0u;
+    p[16] = (uint8_t)cur_dst_stride;
+    p[17] = (uint8_t)(cur_dst_stride >> 8);
+    p[18] = 0u;
+    dma_ptr = p + 32u;
+    dma_count++;
 }
 
 void blit_rect_copy_clip(int16_t x, int16_t y, uint8_t w, uint8_t h,
                          uint32_t xram_src, uint16_t src_stride)
 {
-    emit_2d_blit(VICX_DMA_COPY, x, y, w, h, xram_src, src_stride);
+    emit_2d_blit(VICX_DMA_COPY, x, y, w, h, xram_src, (uint8_t)src_stride);
 }
 
 void blit_rect_masked_clip(int16_t x, int16_t y, uint8_t w, uint8_t h,
                            uint32_t xram_src, uint16_t src_stride)
 {
-    emit_2d_blit(VICX_DMA_MASKED, x, y, w, h, xram_src, src_stride);
+    emit_2d_blit(VICX_DMA_MASKED, x, y, w, h, xram_src, (uint8_t)src_stride);
 }
 
 void blit_fill_clip(int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t color)
@@ -364,18 +393,34 @@ void blit_fill_clip(int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t color)
     if (dma_count >= cur_batch_max)
         blit_flush();
 
-    vicx_dma_desc_t *d = &dma_stage[dma_count++];
-    d->op      = VICX_DMA_FILL;
-    d->flags   = VICX_DMA_DST_VRAM | VICX_DMA_2D;
-    d->src     = 0;
-    d->dst     = cur_back_vram + dst_row_ofs((uint16_t)y) + (uint16_t)x;
-    d->len     = (uint16_t)cw;
-    d->height  = (uint16_t)ch;
-    d->sstride = 0;
-    d->dstride = cur_dst_stride;
-    d->fill    = color;
-    d->trans   = 0;
-    d->next    = VICX_DMA_NONE;
+    uint16_t ofs = (uint16_t)(dst_row_ofs((uint8_t)y) + (uint16_t)x);
+    uint8_t d1 = (uint8_t)(ofs >> 8);
+    uint8_t d2 = 0u;
+    if (cur_back_buf)
+    {
+        uint16_t hi = (uint16_t)d1 + 0xBEu;
+        d1 = (uint8_t)hi;
+        d2 = (uint8_t)(hi >> 8);
+    }
+
+    uint8_t *p = dma_ptr;
+    p[0]  = VICX_DMA_FILL;
+    p[1]  = VICX_DMA_DST_VRAM | VICX_DMA_2D;
+    p[2]  = 0u; p[3]  = 0u; p[4]  = 0u; p[5]  = 0u;
+    p[6]  = (uint8_t)ofs;
+    p[7]  = d1;
+    p[8]  = d2;
+    p[9]  = 0u;
+    p[10] = (uint8_t)cw;
+    p[11] = (uint8_t)((uint16_t)cw >> 8);
+    p[12] = (uint8_t)ch;
+    p[13] = 0u;
+    p[14] = 0u; p[15] = 0u;
+    p[16] = (uint8_t)cur_dst_stride;
+    p[17] = (uint8_t)(cur_dst_stride >> 8);
+    p[18] = color;
+    dma_ptr = p + 32u;
+    dma_count++;
 }
 
 void blit_spr1(int16_t x, int16_t y, uint8_t table, uint8_t index)
@@ -387,7 +432,8 @@ void blit_spr1(int16_t x, int16_t y, uint8_t table, uint8_t index)
     reu_read(&info, TYR_SPR1_DIR_XRAM + ofs, sizeof(info));
     if (info.xram_addr == 0 || info.width == 0 || info.height == 0)
         return;
-    emit_2d_blit(VICX_DMA_MASKED, x, y, info.width, info.height, info.xram_addr, info.width);
+    emit_2d_blit(VICX_DMA_MASKED, x, y, (uint8_t)info.width, (uint8_t)info.height,
+                 info.xram_addr, (uint8_t)info.width);
 }
 
 static bool get_font_glyph(uint8_t font, uint8_t style, char ch, spr1_info_t *out)
@@ -434,9 +480,9 @@ void tyr_draw_text(int16_t x, int16_t y, uint8_t font, uint8_t style,
         {
             if (shadow && get_font_glyph(font, TYR_STYLE_SHADOW, c, &gs))
                 emit_2d_blit(VICX_DMA_MASKED, (int16_t)(x + 1), (int16_t)(y + 1),
-                             (uint8_t)gs.width, (uint8_t)gs.height, gs.xram_addr, gs.width);
+                             (uint8_t)gs.width, (uint8_t)gs.height, gs.xram_addr, (uint8_t)gs.width);
             emit_2d_blit(VICX_DMA_MASKED, x, y,
-                         (uint8_t)g.width, (uint8_t)g.height, g.xram_addr, g.width);
+                         (uint8_t)g.width, (uint8_t)g.height, g.xram_addr, (uint8_t)g.width);
             x += (int16_t)(g.width + 1);
         }
     }
@@ -493,13 +539,25 @@ void blit_sprite2(int16_t x, int16_t y, uint32_t xram_src)
     emit_2d_blit(VICX_DMA_MASKED, x, y, 12u, 14u, xram_src, 12u);
 }
 
-void blit_sprite2x2(int16_t x, int16_t y,
-                    uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br)
+static uint32_t spr2_pair[2];
+
+void blit_sprite2x2_bank(int16_t x, int16_t y,
+                         const spr2_bank_info_t *bank, uint16_t gr_1based)
 {
-    emit_2d_blit(VICX_DMA_MASKED, x,      y,      12u, 14u, tl, 12u);
-    emit_2d_blit(VICX_DMA_MASKED, x + 12, y,      12u, 14u, tr, 12u);
-    emit_2d_blit(VICX_DMA_MASKED, x,      y + 14, 12u, 14u, bl, 12u);
-    emit_2d_blit(VICX_DMA_MASKED, x + 12, y + 14, 12u, 14u, br, 12u);
+    if (!bank || bank->table_xram == 0 || gr_1based == 0)
+        return;
+    for (uint8_t r = 0; r < 2u; ++r)
+    {
+        if (gr_1based > bank->count)
+            break;
+        spr2_pair[1] = 0;
+        reu_read(spr2_pair, bank->table_xram + ((uint32_t)(gr_1based - 1u) << 2),
+                 (gr_1based < bank->count) ? 8u : 4u);
+        blit_sprite2(x,                 y, spr2_pair[0]);
+        blit_sprite2((int16_t)(x + 12), y, spr2_pair[1]);
+        gr_1based += 19u;
+        y += 14;
+    }
 }
 
 /* Map HUD pixel coordinate (x, y) in 320x200 -> unique tile ID (1..241) in Layer 1.
@@ -565,9 +623,9 @@ void hud_draw_vbar(uint16_t x, uint16_t bottom_y, uint8_t val, uint8_t max_val, 
 {
     if (val > 28u) val = 28u;
     if (max_val > 28u) max_val = 28u;
-    for (uint8_t i = 0; i < 28u; ++i)
+    uint16_t y = bottom_y;
+    for (uint8_t i = 0; i < 28u; ++i, y -= 2u)
     {
-        uint16_t y = (uint16_t)(bottom_y - (uint16_t)i * 2u);
         uint8_t c = (i < val) ? (uint8_t)(col_base + 11u) : HUD_OPAQUE_BLACK;
         hud_fill_rect(x, y, 8u, 1u, c);
     }
@@ -576,6 +634,34 @@ void hud_draw_vbar(uint16_t x, uint16_t bottom_y, uint8_t val, uint8_t max_val, 
         uint16_t cap_y = (uint16_t)(bottom_y - (uint16_t)max_val * 2u);
         hud_fill_rect(x, cap_y, 8u, 1u, (uint8_t)(col_base + 6u));
     }
+}
+
+void hud_update_power(uint8_t cur, uint8_t prev)
+{
+    if (cur > 90u) cur = 90u;
+    if (prev == 0xFFu)
+    {
+        if (cur < 90u) hud_fill_rect(269u, 14u, 8u, (uint16_t)(90u - cur), HUD_OPAQUE_BLACK);
+        if (cur > 0u)  hud_fill_rect(269u, (uint16_t)(104u - cur), 8u, cur, 118u);
+    }
+    else if (cur > prev)
+    {
+        hud_fill_rect(269u, (uint16_t)(104u - cur), 8u, (uint16_t)(cur - prev), 118u);
+    }
+    else if (cur < prev)
+    {
+        hud_fill_rect(269u, (uint16_t)(104u - prev), 8u, (uint16_t)(prev - cur), HUD_OPAQUE_BLACK);
+    }
+}
+
+void hud_draw_boss_bar(uint8_t cur_hp, uint8_t max_hp)
+{
+    uint8_t bw = 0u;
+    if (max_hp > 0u)
+        bw = (uint8_t)(((uint16_t)cur_hp * 120u) / max_hp);
+    hud_fill_rect(120u, 189u, 120u, 5u, HUD_OPAQUE_BLACK);
+    if (bw > 0u)
+        hud_fill_rect(120u, 189u, bw, 5u, 60u);
 }
 
 /* Compact 4x5 HUD glyphs: 0..9, 10='F', 11='P', 12='S' (4 bits/row in bits 3..0) */
@@ -595,6 +681,7 @@ static const uint8_t hud_tiny_glyph[13][5] = {
     { 0x7, 0x8, 0x6, 0x1, 0xE }, /* S */
 };
 
+__attribute__((noinline))
 static void hud_draw_tiny_glyph(uint16_t x, uint8_t gid)
 {
     for (uint8_t r = 0; r < 5u; ++r)
@@ -629,9 +716,8 @@ void hud_update_fps(void)
     {
         /* Draw static "FPS" label once inside the HUD sidebar well (x=268..314, y=118..126) */
         hud_fill_rect(270u, 119u, 43u, 7u, HUD_OPAQUE_BLACK);
-        hud_draw_tiny_glyph(275u, 10u);
-        hud_draw_tiny_glyph(280u, 11u);
-        hud_draw_tiny_glyph(285u, 12u);
+        for (uint8_t k = 0; k < 3u; ++k)
+            hud_draw_tiny_glyph((uint16_t)(275u + (uint16_t)k * 5u), (uint8_t)(10u + k));
     }
     fps_last_shown = fps;
 
@@ -652,7 +738,7 @@ void asset_get_spr2_bank(uint8_t bank_id, spr2_bank_info_t *out)
 
 uint32_t asset_get_spr2_addr(const spr2_bank_info_t *bank, uint16_t index_1based)
 {
-    if (index_1based == 0 || index_1based > bank->count)
+    if (!bank || bank->table_xram == 0 || index_1based == 0 || index_1based > bank->count)
         return 0;
     uint32_t addr = 0;
     reu_read(&addr, bank->table_xram + ((uint32_t)(index_1based - 1u) << 2), 4u);

@@ -39,8 +39,8 @@ void vicx_dma_submit(uint8_t desc_idx, const vicx_dma_desc_t *desc)
 }
 
 __attribute__((noinline))
-static void vicx_dma_run0(uint8_t op, uint8_t flags, uint32_t src, uint32_t dst,
-                          uint16_t len, uint8_t fill)
+void vicx_dma_run0(uint8_t op, uint8_t flags, uint32_t src, uint32_t dst,
+                   uint16_t len, uint8_t fill)
 {
     vicx_dma_desc_t d;
     memset(&d, 0, sizeof(d));

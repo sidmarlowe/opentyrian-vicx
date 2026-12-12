@@ -278,13 +278,13 @@ typedef struct {
     uint8_t  aniwhenfire;
     uint8_t  enemycycle;
     uint8_t  bank_slot;     /* 0..3 enemy bank, 4..8 static sheet (8..12) */
-    uint8_t  filter;
+    uint8_t  cached_cycle;  /* cycle corresponding to cur_gr (0 = uncached) */
     uint8_t  explonum;
     uint8_t  launchwait;
     uint8_t  launchfreq;
     uint8_t  xaccel, yaccel;
     uint8_t  eshotwait[3];
-    uint8_t  eshotmultipos[3];
+    uint16_t cur_gr;        /* cached egraphic[cached_cycle-1] */
     uint8_t  freq[3];
     uint8_t  tur[3];
     uint16_t enemytype;
@@ -295,7 +295,6 @@ typedef struct {
     int8_t   edlevel, edani;
     uint8_t  flags;
     uint8_t  flagnum;
-    uint8_t  iced;
     int8_t   mapoffset;
 } tyr_enemy_t;
 

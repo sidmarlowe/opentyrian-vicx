@@ -74,6 +74,7 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
      *   addr=0 = 100% transparent (skip blitting completely) */
     reu_read(g_bg_tiles, lv.tiles_xram, sizeof(g_bg_tiles));
     memset(g_bg2_opaque, 0, sizeof(g_bg2_opaque));
+    memset(g_bg3_opaque, 0, sizeof(g_bg3_opaque));
     {
         uint8_t *scratch = (uint8_t *)g_enemies;
         for (uint8_t layer = 1u; layer <= 2u; ++layer)
@@ -95,11 +96,16 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
                 }
                 if (!has_nonzero)
                     g_bg_tiles[layer][slot] = 0u;
-                else if (!has_zero)
+                else
                 {
-                    g_bg_tiles[layer][slot] = addr | 0x80000000UL;
-                    if (layer == 1u)
-                        g_bg2_opaque[slot] = 1u;
+                    uint8_t fl = 1u; /* bit 0: non-empty; bit 1: 100% opaque */
+                    if (!has_zero)
+                    {
+                        g_bg_tiles[layer][slot] = addr | 0x80000000UL;
+                        fl = 3u;
+                    }
+                    if (layer == 1u) g_bg2_opaque[slot] = fl;
+                    else             g_bg3_opaque[slot] = fl;
                 }
             }
         }

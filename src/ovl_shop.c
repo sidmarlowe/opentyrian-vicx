@@ -29,13 +29,7 @@ SEC_OVL_SHOP static void draw_shop_left_panel(void)
     /* Draw player's equipped ship floating in the left preview bay of pic #1 */
     asset_get_spr2_bank(TYR_BANK_SHIPS, &g_state.bank_ships);
     uint16_t sgr = p->ship_gr ? p->ship_gr : 233u;
-    blit_sprite2x2(
-        60, 68,
-        asset_get_spr2_addr(&g_state.bank_ships, sgr),
-        asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 1u)),
-        asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 19u)),
-        asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 20u))
-    );
+    blit_sprite2x2_bank(60, 68, &g_state.bank_ships, sgr);
 
     /* Mission label inside top of preview bay */
     tyr_draw_text_center(72, 24, TYR_FONT_TINY, TYR_STYLE_GOLD, true, cur_mission.name);

@@ -49,7 +49,7 @@
 #define TYR_SPR1_WEAPONS   6u
 
 /* Maximum descriptors staged in C64 RAM ($E000) before automatic mid-frame flush */
-#define DMA_BATCH_MAX      156u
+#define DMA_BATCH_MAX      180u
 #define DMA_MENU_BATCH_MAX 46u
 
 /* Opaque dark-black index used for HUD wells on Layer 1 TILE8 */
@@ -95,8 +95,8 @@ void     blit_fill_clip(int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t co
 void     blit_tile24x28_opaque(int16_t x, int16_t y, uint32_t xram_src);
 void     blit_tile24x28_masked(int16_t x, int16_t y, uint32_t xram_src);
 void     blit_sprite2(int16_t x, int16_t y, uint32_t xram_src);
-void     blit_sprite2x2(int16_t x, int16_t y,
-                        uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br);
+void     blit_sprite2x2_bank(int16_t x, int16_t y,
+                             const spr2_bank_info_t *bank, uint16_t gr_1based);
 void     blit_spr1(int16_t x, int16_t y, uint8_t table, uint8_t index);
 
 /* Tyrian bitmap font renderer (DMA-accelerated) */
@@ -111,6 +111,8 @@ void     tyr_draw_u32(int16_t x, int16_t y, uint8_t font, uint8_t style, uint32_
 void     hud_put_pixel(uint16_t x, uint16_t y, uint8_t color);
 void     hud_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t color);
 void     hud_draw_vbar(uint16_t x, uint16_t bottom_y, uint8_t val, uint8_t max_val, uint8_t col_base);
+void     hud_update_power(uint8_t cur, uint8_t prev);
+void     hud_draw_boss_bar(uint8_t cur_hp, uint8_t max_hp);
 void     hud_update_fps(void);
 
 /* XRAM directory fetchers */

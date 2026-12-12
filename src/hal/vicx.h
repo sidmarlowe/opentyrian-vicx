@@ -177,6 +177,8 @@ void     c64u_turbo_enable(void);
 void     vicx_p0_set(uint32_t addr, uint8_t step);
 void     vicx_dma_wait(void);
 void     vicx_dma_submit(uint8_t desc_idx, const vicx_dma_desc_t *desc);
+void     vicx_dma_run0(uint8_t op, uint8_t flags, uint32_t src, uint32_t dst,
+                       uint16_t len, uint8_t fill);
 void     vicx_dma_copy_xram_to_vram(uint32_t xram_src, uint32_t vram_dst, uint16_t len);
 void     vicx_dma_fill_vram(uint32_t vram_dst, uint16_t len, uint8_t value);
 void     vicx_set_layer0_bitmap8(uint32_t vram_base, uint16_t stride);

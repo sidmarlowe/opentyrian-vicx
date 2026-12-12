@@ -27,6 +27,7 @@ extern tyr_explosion_t  g_explosions[TYR_MAX_EXPLOSIONS];
 /* Staging-area buffers ($E000-$FFF0, shared with DMA staging) */
 extern uint32_t         g_bg_tiles[3][72];
 extern uint8_t          g_bg2_opaque[72];
+extern uint8_t          g_bg3_opaque[72];
 extern uint8_t          g_map1_strip[9][14];
 extern uint8_t          g_map2_strip[9][14];
 extern uint8_t          g_map3_strip[9][15];
@@ -60,7 +61,7 @@ const tyr_event_t *tyr_get_event(uint16_t idx);
 
 /* Dynamic enemy Sprite2 bank loader (maps 1-based shapeFile ID 1..34 -> XRAM bank) */
 void     tyr_set_enemy_bank(uint8_t slot, uint8_t shape_file_id);
-uint32_t tyr_get_enemy_spr_addr(uint8_t bank_slot, uint16_t spr_idx_1based);
+const spr2_bank_info_t *tyr_get_bank_ptr(uint8_t bank_slot);
 
 /* Fast deterministic 16-bit PRNG & fixed-point trig */
 void     tyr_srand(uint16_t seed);

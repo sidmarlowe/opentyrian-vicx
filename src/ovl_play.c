@@ -20,10 +20,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Cached map strip row bases to avoid redundant REU reads */
-static uint16_t map1_cached_row;
-static uint16_t map2_cached_row;
-static uint16_t map3_cached_row;
+/* Cached map strip row bases + bitmask flags (bit 0 = has tiles, bit 1 = has opaque) */
+static uint16_t map_cached_row[3];
+static uint8_t  strip_flags[3];
 
 /* Cached HUD last-drawn values so Layer 1 tiles only update on change */
 static uint8_t  hud_last_shield;
@@ -57,53 +56,121 @@ static rep_explosion_t rep_explosions[MAX_REP_EXPLOSIONS];
 /* --- Map Strip Streaming --- */
 
 __attribute__((noinline))
-SEC_OVL_PLAY static void fetch_strip(uint8_t *dst, uint32_t base_xram,
-                                     uint16_t map_y, uint16_t max_rows,
-                                     uint8_t row_bytes, uint16_t *cached_row)
+SEC_OVL_PLAY static void fetch_strip(uint8_t layer)
 {
+    uint8_t *dst;
+    uint32_t base_xram;
+    uint16_t map_y, max_rows;
+    uint8_t  row_bytes;
+    if (layer == 0u)
+    {
+        dst = &g_map1_strip[0][0]; base_xram = g_state.lvl.map1_xram;
+        map_y = g_state.map_y; max_rows = 300u; row_bytes = 14u;
+    }
+    else if (layer == 1u)
+    {
+        dst = &g_map2_strip[0][0]; base_xram = g_state.lvl.map2_xram;
+        map_y = g_state.map_y2; max_rows = 600u; row_bytes = 14u;
+    }
+    else
+    {
+        dst = &g_map3_strip[0][0]; base_xram = g_state.lvl.map3_xram;
+        map_y = g_state.map_y3; max_rows = 600u; row_bytes = 15u;
+    }
+
     /* Tyrian's draw_background loops i = -1..6 starting at row (map_y - 1). */
     uint16_t r0 = (map_y > 0u) ? (uint16_t)(map_y - 1u) : (uint16_t)(max_rows - 1u);
-    if (r0 == *cached_row)
+    if (r0 == map_cached_row[layer])
         return;
-    *cached_row = r0;
+    map_cached_row[layer] = r0;
+    uint8_t *p = dst;
     for (uint8_t r = 0; r < 9u; ++r)
     {
         uint16_t rr = (uint16_t)(r0 + r);
         if (rr >= max_rows) rr -= max_rows;
-        reu_read(dst, base_xram + (uint32_t)((uint16_t)(rr * row_bytes)), row_bytes);
-        dst += row_bytes;
+        reu_read(p, base_xram + (uint32_t)((uint16_t)(rr * row_bytes)), row_bytes);
+        p += row_bytes;
     }
+
+    if (layer == 0u)
+    {
+        strip_flags[0] = 1u;
+        return;
+    }
+
+    uint8_t mask = 0u;
+    const uint8_t *fl = (layer == 1u) ? g_bg2_opaque : g_bg3_opaque;
+    uint8_t total = (uint8_t)(row_bytes * 8u);
+    for (uint8_t i = 0; i < total; ++i)
+    {
+        uint8_t s = dst[i];
+        if (s < 72u)
+            mask |= fl[s];
+    }
+    strip_flags[layer] = mask;
 }
 
 SEC_OVL_PLAY static void fetch_map_strips(void)
 {
-    fetch_strip(&g_map1_strip[0][0], g_state.lvl.map1_xram, g_state.map_y,  300u, 14u, &map1_cached_row);
-    fetch_strip(&g_map2_strip[0][0], g_state.lvl.map2_xram, g_state.map_y2, 600u, 14u, &map2_cached_row);
-    fetch_strip(&g_map3_strip[0][0], g_state.lvl.map3_xram, g_state.map_y3, 600u, 15u, &map3_cached_row);
+    for (uint8_t l = 0; l < 3u; ++l)
+        fetch_strip(l);
 }
 
-/* Precomputed per-frame BG2 occlusion parameters for BG1 (zero division!) */
-static int8_t  occ2_c_ofs;
-static uint8_t occ2_need_c;
-static int8_t  occ2_dy;
+/* Precomputed per-frame BG2 (idx 0) & BG3 (idx 1) occlusion parameters (zero division!) */
+static int8_t         occ_c_ofs[2];
+static uint8_t        occ_need_c[2];
+static int8_t         occ_dy[2];
+static const uint8_t *occ_r0[2];
+static const uint8_t *occ_r1[2];
 
-/* Check if BG1 tile (r, c) is 100% covered by opaque BG2 tiles */
 __attribute__((noinline))
-SEC_OVL_PLAY static bool bg1_is_occluded(uint8_t r, uint8_t c)
+SEC_OVL_PLAY static void setup_occ(uint8_t u, int8_t dx, int8_t dy)
 {
-    if (g_state.bg2_over > 3u)
-        return false;
-    int8_t ra = (occ2_dy < 0) ? (int8_t)(r - 1) : (int8_t)r;
-    int8_t rb = (occ2_dy != 0) ? (int8_t)(ra + 1) : ra;
-    int8_t c2 = (int8_t)(c + occ2_c_ofs);
-    if (ra < 0 || rb >= 8 || c2 < 0 || (uint8_t)(c2 + occ2_need_c) >= 14u)
-        return false;
-    for (uint8_t dc = 0; dc <= occ2_need_c; ++dc)
+    occ_c_ofs[u]  = (dx < 0) ? -1 : ((dx == 24) ? 1 : 0);
+    occ_need_c[u] = (dx != 0 && dx != -24 && dx != 24) ? 1u : 0u;
+    occ_dy[u]     = dy;
+}
+
+/* Precompute upper-layer row pointers once per row r (avoids 14x redundant row multiplies) */
+__attribute__((noinline))
+SEC_OVL_PLAY static void setup_occ_row(uint8_t u, uint8_t r)
+{
+    int8_t dy = occ_dy[u];
+    int8_t ra = (dy < 0) ? (int8_t)(r - 1) : (int8_t)r;
+    int8_t rb = (dy != 0) ? (int8_t)(ra + 1) : ra;
+    if (ra < 0 || rb >= 8)
     {
-        uint8_t cc = (uint8_t)(c2 + dc);
-        uint8_t s0 = g_map2_strip[(uint8_t)ra][cc];
-        uint8_t s1 = g_map2_strip[(uint8_t)rb][cc];
-        if (s0 >= 72u || !g_bg2_opaque[s0] || s1 >= 72u || !g_bg2_opaque[s1])
+        occ_r0[u] = NULL;
+        return;
+    }
+    uint8_t ucols = u ? 15u : 14u;
+    const uint8_t *r0 = u ? g_map3_strip[(uint8_t)ra] : g_map2_strip[(uint8_t)ra];
+    occ_r0[u] = r0;
+    occ_r1[u] = (rb == ra) ? r0 : (r0 + ucols);
+}
+
+/* Check if lower tile at column c is 100% covered by opaque tiles of u (0=BG2, 1=BG3) */
+__attribute__((noinline))
+SEC_OVL_PLAY static bool tile_occluded_by(uint8_t u, uint8_t c)
+{
+    const uint8_t *r0 = occ_r0[u];
+    if (!r0)
+        return false;
+    int8_t cu = (int8_t)(c + occ_c_ofs[u]);
+    uint8_t nc = occ_need_c[u];
+    uint8_t ucols = u ? 15u : 14u;
+    if (cu < 0 || (uint8_t)(cu + nc) >= ucols)
+        return false;
+    const uint8_t *r1  = occ_r1[u];
+    const uint8_t *opq = u ? g_bg3_opaque : g_bg2_opaque;
+    for (uint8_t dc = 0; dc <= nc; ++dc)
+    {
+        uint8_t cc = (uint8_t)(cu + dc);
+        uint8_t s0 = r0[cc];
+        if (s0 >= 72u || (opq[s0] & 2u) == 0u)
+            return false;
+        uint8_t s1 = r1[cc];
+        if (s1 >= 72u || (opq[s1] & 2u) == 0u)
             return false;
     }
     return true;
@@ -112,21 +179,39 @@ SEC_OVL_PLAY static bool bg1_is_occluded(uint8_t r, uint8_t c)
 __attribute__((noinline))
 SEC_OVL_PLAY static void draw_bg_layer(uint8_t layer)
 {
+    if ((strip_flags[layer] & 1u) == 0u)
+        return;
+
     uint8_t cols = (layer == 2u) ? 15u : 14u;
     int16_t x_ofs, y_ofs;
+    bool check2 = false, check3 = false;
     if (layer == 0u)
     {
         x_ofs = (int16_t)(map_x1_ofs - 72);
         y_ofs = (int16_t)g_state.back_pos;
-        int8_t dx2  = (int8_t)(map_x1_ofs - map_x2_ofs); /* -24..0 */
-        occ2_c_ofs  = (dx2 < 0) ? -1 : 0;
-        occ2_need_c = (dx2 < 0 && dx2 != -24) ? 1u : 0u;
-        occ2_dy     = (int8_t)g_state.back_pos - (int8_t)g_state.back_pos2;
+        if (g_state.bg2_over <= 3u && (strip_flags[1] & 2u) != 0u)
+        {
+            check2 = true;
+            setup_occ(0u, (int8_t)(map_x1_ofs - map_x2_ofs),
+                      (int8_t)g_state.back_pos - (int8_t)g_state.back_pos2);
+        }
+        if (g_state.bg3_over <= 2u && (strip_flags[2] & 2u) != 0u)
+        {
+            check3 = true;
+            setup_occ(1u, (int8_t)(map_x1_ofs - map_x3_ofs + 24),
+                      (int8_t)g_state.back_pos - (int8_t)g_state.back_pos3);
+        }
     }
     else if (layer == 1u)
     {
         x_ofs = (int16_t)(map_x2_ofs - 72);
         y_ofs = (int16_t)g_state.back_pos2;
+        if (g_state.bg2_over != 2u && g_state.bg3_over <= 2u && (strip_flags[2] & 2u) != 0u)
+        {
+            check3 = true;
+            setup_occ(1u, (int8_t)(map_x2_ofs - map_x3_ofs + 24),
+                      (int8_t)g_state.back_pos2 - (int8_t)g_state.back_pos3);
+        }
     }
     else
     {
@@ -134,13 +219,19 @@ SEC_OVL_PLAY static void draw_bg_layer(uint8_t layer)
         y_ofs = (int16_t)g_state.back_pos3;
     }
 
+    const uint32_t *tiles = g_bg_tiles[layer];
+    const uint8_t *row_ptr = (layer == 0u) ? &g_map1_strip[0][0]
+                           : ((layer == 1u) ? &g_map2_strip[0][0] : &g_map3_strip[0][0]);
     int16_t py = (int16_t)(y_ofs - 28);
-    for (uint8_t r = 0; r < 8u; ++r, py += 28)
+    for (uint8_t r = 0; r < 8u; ++r, py += 28, row_ptr += cols)
     {
         if (py >= PLAY_H)
             break;
         if (py + 28 <= 0)
             continue;
+
+        if (check2) setup_occ_row(0u, r);
+        if (check3) setup_occ_row(1u, r);
 
         int16_t px = x_ofs;
         for (uint8_t c = 0; c < cols; ++c, px += 24)
@@ -150,18 +241,16 @@ SEC_OVL_PLAY static void draw_bg_layer(uint8_t layer)
             if (px + 24 <= 0)
                 continue;
 
-            if (layer == 0u && bg1_is_occluded(r, c))
+            if (check2 && tile_occluded_by(0u, c))
+                continue;
+            if (check3 && tile_occluded_by(1u, c))
                 continue;
 
-            uint8_t slot;
-            if (layer == 0u)      slot = g_map1_strip[r][c];
-            else if (layer == 1u) slot = g_map2_strip[r][c];
-            else                  slot = g_map3_strip[r][c];
-
+            uint8_t slot = row_ptr[c];
             if (slot >= 72u)
                 continue;
 
-            uint32_t addr = g_bg_tiles[layer][slot];
+            uint32_t addr = tiles[slot];
             if (addr == 0)
                 continue;
 
@@ -263,6 +352,12 @@ SEC_OVL_PLAY static uint8_t div20_u8(uint8_t v)
 }
 
 __attribute__((noinline))
+SEC_OVL_PLAY static bool link_group_match(uint8_t lj, uint8_t link_id)
+{
+    return lj > 40u && lj <= link_id && div20_u8(lj) == div20_u8(link_id);
+}
+
+__attribute__((noinline))
 SEC_OVL_PLAY static void update_and_draw_explosions(void)
 {
     /* Repeating chain explosions */
@@ -293,9 +388,9 @@ SEC_OVL_PLAY static void update_and_draw_explosions(void)
         rep_explosions[i].ttl--;
     }
 
-    for (uint8_t i = 0; i < TYR_MAX_EXPLOSIONS; ++i)
+    tyr_explosion_t *ex = g_explosions;
+    for (uint8_t i = 0; i < TYR_MAX_EXPLOSIONS; ++i, ++ex)
     {
-        tyr_explosion_t *ex = &g_explosions[i];
         if (ex->ttl == 0u)
             continue;
 
@@ -372,6 +467,8 @@ SEC_OVL_PLAY static uint8_t make_enemy(uint8_t slot_idx, uint16_t edat_id)
 
     e->enemytype  = edat_id;
     e->bank_slot  = resolve_enemy_bank_slot(def.shapebank);
+    e->cur_gr     = def.egraphic[0];
+    e->cached_cycle = 1u;
     e->ex         = jitter_start(def.startx, def.startxc);
     e->ey         = jitter_start(def.starty, def.startyc);
     e->exc        = def.xmove;
@@ -858,12 +955,11 @@ SEC_OVL_PLAY static void update_and_draw_eshots(void)
 {
     tyr_player_t *p = &g_player[0];
 
-    for (uint8_t s = 0; s < TYR_MAX_ESHOTS; ++s)
+    tyr_eshot_t *es = g_eshots;
+    for (uint8_t s = 0; s < TYR_MAX_ESHOTS; ++s, ++es)
     {
         if (g_eshot_avail[s] == 0u)
             continue;
-
-        tyr_eshot_t *es = &g_eshots[s];
         es->sxm += es->sxc;
         es->sym += es->syc;
         es->sx  += es->sxm;
@@ -971,12 +1067,12 @@ SEC_OVL_PLAY static void fire_weapon_port(tyr_player_t *p, uint8_t port_id,
 __attribute__((noinline))
 SEC_OVL_PLAY static void update_and_draw_pshots(void)
 {
-    for (uint8_t s = 0; s < TYR_MAX_PSHOTS; ++s)
+    tyr_pshot_t *sh = g_pshots;
+    for (uint8_t s = 0; s < TYR_MAX_PSHOTS; ++s, ++sh)
     {
         if (g_pshot_avail[s] == 0u)
             continue;
 
-        tyr_pshot_t *sh = &g_pshots[s];
         g_pshot_avail[s]--;
 
         sh->xm += sh->xc;
@@ -1010,24 +1106,25 @@ SEC_OVL_PLAY static void update_and_draw_pshots(void)
             draw_shot_sprite(sh->x, sh->y, gr);
 
         /* Collide against active enemies */
-        for (uint8_t i = 0; i < TYR_MAX_ENEMIES; ++i)
+        tyr_enemy_t *e = g_enemies;
+        for (uint8_t i = 0; i < TYR_MAX_ENEMIES; ++i, ++e)
         {
             if (g_enemy_avail[i] != 0u)
                 continue;
-            tyr_enemy_t *e = &g_enemies[i];
             if (e->armorleft == 255u || (e->flags & ENF_SCOREITEM) != 0u)
                 continue; /* pickup or invulnerable scenery */
+
+            /* Fast vertical reject before horizontal offset math */
+            int16_t hh = e->size ? 18 : 10;
+            int16_t dy = sh->y - e->ey;
+            if (dy <= -hh || dy >= hh)
+                continue;
 
             /* Playfield screen X matching update_and_draw_enemies: ex + mapoffset - 24 */
             int16_t sx = (int16_t)(e->ex + e->mapoffset - 24);
             int16_t hw = e->size ? 16 : 9;
-            int16_t hh = e->size ? 18 : 10;
-            int16_t cx = (int16_t)(sx + 6);
-            int16_t cy = (int16_t)(e->ey + 7);
-
-            int16_t dx = (sh->x + 6) - cx;
-            int16_t dy = (sh->y + 7) - cy;
-            if (dx > -hw && dx < hw && dy > -hh && dy < hh)
+            int16_t dx = sh->x - sx;
+            if (dx > -hw && dx < hw)
             {
                 g_pshot_avail[s] = 0u;
                 uint8_t link_id = e->linknum;
@@ -1053,7 +1150,7 @@ SEC_OVL_PLAY static void update_and_draw_pshots(void)
                             bool match = (j == i) ||
                                 (link_id != 255u && link_id != 0u &&
                                  ((ej->edlevel > 0 && lj == link_id) ||
-                                  (lj > 40u && div20_u8(lj) == div20_u8(link_id) && lj <= link_id)));
+                                  link_group_match(lj, link_id)));
                             if (!match)
                                 continue;
 
@@ -1106,7 +1203,7 @@ SEC_OVL_PLAY static void update_and_draw_pshots(void)
                             (link_id != 255u && link_id != 0u &&
                              (lj == link_id ||
                               (link_id >= 100u && (uint8_t)(link_id - 100u) == lj) ||
-                              (lj > 40u && div20_u8(lj) == div20_u8(link_id) && lj <= link_id)));
+                              link_group_match(lj, link_id)));
                         if (!match)
                             continue;
 
@@ -1194,12 +1291,12 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start,
     tyr_player_t *p = &g_player[0];
     uint8_t range_end = (uint8_t)(range_start + 25u);
 
-    for (uint8_t i = range_start; i < range_end; ++i)
+    tyr_enemy_t *e = &g_enemies[range_start];
+    for (uint8_t i = range_start; i < range_end; ++i, ++e)
     {
         if (g_enemy_avail[i] == 1u)
             continue;
 
-        tyr_enemy_t *e = &g_enemies[i];
         e->mapoffset = (int8_t)layer_x_ofs;
 
         /* Animation cycle */
@@ -1218,9 +1315,18 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start,
          * (2x2 sprites are centered at (sx - 6, ey - 7) matching tyrian2.c:149) */
         uint16_t gr;
         if ((e->flags & ENF_EDAMAGED) != 0u && e->edani == 0 && e->edgr > 0u)
+        {
             gr = e->edgr;
+        }
         else
-            gr = tyr_get_enemy_graphic(e->enemytype, e->enemycycle);
+        {
+            if (e->enemycycle != e->cached_cycle)
+            {
+                e->cur_gr = tyr_get_enemy_graphic(e->enemytype, e->enemycycle);
+                e->cached_cycle = e->enemycycle;
+            }
+            gr = e->cur_gr;
+        }
 
         if (gr == 999u)
         {
@@ -1231,24 +1337,19 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start,
         int16_t sx = (int16_t)(e->ex + layer_x_ofs - 24);
         if (gr > 0u && sx > -48 && sx < PLAY_W + 48)
         {
+            const spr2_bank_info_t *bank = tyr_get_bank_ptr(e->bank_slot);
             if (e->size == 0u)
             {
                 if (e->ey > -14)
                 {
-                    uint32_t addr = tyr_get_enemy_spr_addr(e->bank_slot, gr);
+                    uint32_t addr = asset_get_spr2_addr(bank, gr);
                     if (addr)
                         blit_sprite2(sx, e->ey, addr);
                 }
             }
             else
             {
-                blit_sprite2x2(
-                    (int16_t)(sx - 6), (int16_t)(e->ey - 7),
-                    tyr_get_enemy_spr_addr(e->bank_slot, gr),
-                    tyr_get_enemy_spr_addr(e->bank_slot, (uint16_t)(gr + 1u)),
-                    tyr_get_enemy_spr_addr(e->bank_slot, (uint16_t)(gr + 19u)),
-                    tyr_get_enemy_spr_addr(e->bank_slot, (uint16_t)(gr + 20u))
-                );
+                blit_sprite2x2_bank((int16_t)(sx - 6), (int16_t)(e->ey - 7), bank, gr);
             }
         }
         e->flags &= (uint8_t)(~ENF_DAMAGED);
@@ -1345,22 +1446,14 @@ SEC_OVL_PLAY static void update_hud(void)
     }
     if (p->power_level != hud_last_power)
     {
-        hud_last_power = p->power_level;
         uint8_t h = (p->power_level <= 90u) ? p->power_level : 90u;
-        if (h < 90u)
-            hud_fill_rect(269u, 14u, 8u, (uint16_t)(90u - h), HUD_OPAQUE_BLACK);
-        if (h > 0u)
-            hud_fill_rect(269u, (uint16_t)(104u - h), 8u, h, 118u);
+        hud_update_power(h, hud_last_power);
+        hud_last_power = h;
     }
     if (g_state.boss_link != 0u && g_state.boss_cur_hp != hud_last_boss)
     {
         hud_last_boss = g_state.boss_cur_hp;
-        uint8_t bw = 0u;
-        if (g_state.boss_max_hp > 0u)
-            bw = (uint8_t)(((uint16_t)g_state.boss_cur_hp * 120u) / g_state.boss_max_hp);
-        hud_fill_rect(120u, 189u, 120u, 5u, HUD_OPAQUE_BLACK);
-        if (bw > 0u)
-            hud_fill_rect(120u, 189u, bw, 5u, 60u);
+        hud_draw_boss_bar(g_state.boss_cur_hp, g_state.boss_max_hp);
     }
     hud_update_fps();
 }
@@ -1425,9 +1518,9 @@ SEC_OVL_PLAY static void step_player_ship(tyr_player_t *pl, int8_t dx, int8_t dy
 
 SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
 {
-    map1_cached_row = 0xFFFFu;
-    map2_cached_row = 0xFFFFu;
-    map3_cached_row = 0xFFFFu;
+    map_cached_row[0] = 0xFFFFu;
+    map_cached_row[1] = 0xFFFFu;
+    map_cached_row[2] = 0xFFFFu;
     hud_last_shield = 0xFFu;
     hud_last_armor  = 0xFFu;
     hud_last_power  = 0xFFu;
@@ -1448,8 +1541,6 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
 
     while (!g_state.really_end_level)
     {
-        probe_begin();
-
         /* 1. Execute scheduled level events at current scroll location */
         process_events();
 
@@ -1587,26 +1678,32 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         /* Layer 1 ground tiles: col c at (c - 3)*24 + map_x1_ofs (locked 1:1 with ground enemies!) */
         draw_bg_layer(0u);
         update_and_draw_stars();
-        /* Start BG1 DMA asynchronously while CPU builds BG2/enemies in parallel */
-        blit_flush();
-        probe_mark(0u);
 
         /* Layer 2 (clouds/structures) when behind ground enemies (bg2_over == 0 or 3) */
         if (g_state.bg2_over == 0u || g_state.bg2_over == 3u)
+        {
+            if (strip_flags[1] & 1u)
+                blit_flush(); /* overlap BG1 DMA with BG2 CPU loop (zero reu_read) */
             draw_bg_layer(1u);
+        }
 
         /* Ground enemies (slots 25..49 & 75..99): locked 1:1 to BG1 X and Y! */
         update_and_draw_enemies(25u, map_x1_ofs, (int8_t)m1_step);
         update_and_draw_enemies(75u, map_x1_ofs, (int8_t)m1_step);
 
-        /* Layer 2 clouds/structures ABOVE ground enemies (default bg2_over == 1!) */
+        /* Layer 2 clouds/structures ABOVE ground enemies (default bg2_over == 1!):
+         * Flush BG1 + ground enemies right BEFORE draw_bg_layer(1u) so BG1 DMA runs
+         * 100% in parallel with BG2 (and BG3 if bg3_over==2) without stalling on reu_read! */
         if (g_state.bg2_over == 1u)
+        {
+            if (strip_flags[1] & 1u)
+                blit_flush();
             draw_bg_layer(1u);
+        }
 
         /* Layer 3 when bg3_over == 2 (under sky enemies) */
         if (g_state.bg3_over == 2u)
             draw_bg_layer(2u);
-        probe_mark(1u);
 
         /* Sky enemies (slots 0..24) when !sky_enemy_over_all */
         if (!sky_enemy_over_all)
@@ -1632,13 +1729,7 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
             {
                 int16_t bank_ofs = (pl->x_vel < -1) ? -2 : ((pl->x_vel > 1) ? 2 : 0);
                 uint16_t sgr = (uint16_t)((int16_t)pl->ship_gr + bank_ofs);
-                blit_sprite2x2(
-                    pl->x, pl->y,
-                    asset_get_spr2_addr(&g_state.bank_ships, sgr),
-                    asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 1u)),
-                    asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 19u)),
-                    asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 20u))
-                );
+                blit_sprite2x2_bank(pl->x, pl->y, &g_state.bank_ships, sgr);
             }
         }
 
@@ -1656,13 +1747,11 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         /* High clouds ABOVE everything (bg2_over == 2) */
         if (g_state.bg2_over == 2u)
             draw_bg_layer(1u);
-        probe_mark(2u);
 
         /* 5. Flush Final DMA List, Update HUD in Parallel, Sync VBlank, Tear-Free Flip */
         blit_flush();
         update_hud();
         blit_end_frame_finish();
-        probe_mark(3u);
 
         if (g_state.end_level)
         {
