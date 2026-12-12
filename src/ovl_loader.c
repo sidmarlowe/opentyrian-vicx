@@ -109,7 +109,7 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
     g_state.map1_delay_max = 1u;
     g_state.map2_delay    = 1u;
     g_state.map2_delay_max = 1u;
-    g_state.bg2_over      = 0u;
+    g_state.bg2_over      = 1u; /* Authentic Tyrian default (tyrian2.c:757): clouds over ground enemies */
     g_state.bg3_over      = 0u;
     g_state.stop_bg       = 0u;
     g_state.stop_bg_num   = 0u;
