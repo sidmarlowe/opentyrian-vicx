@@ -511,6 +511,8 @@ SEC_OVL_PLAY static void process_events(void)
             break;
         }
 
+        case 13: g_state.enemies_active = 0u; break;
+        case 14: g_state.enemies_active = 1u; break;
         case 15: (void)spawn_event_enemy(0u, &cur); break; /* Sky Enemy */
 
         case 17: /* Ground Enemy on Bottom */
@@ -667,6 +669,34 @@ SEC_OVL_PLAY static void process_events(void)
                 memset(g_enemy_avail, 1, sizeof(g_enemy_avail));
             else
                 memset(g_enemy_avail, 1, 25u);
+            break;
+
+        case 32: /* Top Enemy on Bottom */
+        {
+            int8_t idx = spawn_event_enemy(50u, &cur);
+            if (idx >= 0) g_enemies[idx].ey = 190;
+            break;
+        }
+        case 35: /* Play new song (boss theme, etc.) */
+            if (cur.eventdat > 0)
+                sid_play_song((uint8_t)(cur.eventdat - 1));
+            break;
+        case 60: /* Assign Special Enemy Flag */
+            for (uint8_t i = 0; i < TYR_MAX_ENEMIES; ++i)
+            {
+                if (g_enemy_avail[i] != 1u && g_enemies[i].linknum == cur.eventdat4)
+                {
+                    g_enemies[i].flags  |= ENF_SPECIAL;
+                    g_enemies[i].flagnum = (uint8_t)cur.eventdat;
+                    if (cur.eventdat2 == 1) g_enemies[i].flags |= ENF_SETTO;
+                    else                    g_enemies[i].flags &= (uint8_t)(~ENF_SETTO);
+                }
+            }
+            break;
+        case 61: /* Conditional Flag Event Skip */
+            if (cur.eventdat >= 1 && cur.eventdat <= 10 &&
+                g_state.global_flags[cur.eventdat - 1] == (uint8_t)cur.eventdat2)
+                g_state.event_loc = (uint16_t)(g_state.event_loc + cur.eventdat3);
             break;
 
         case 79: /* Boss Health Bar */
@@ -1194,7 +1224,7 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start, uint8_t ra
         }
 
         /* Enemy turrets */
-        if (g_state.enemies_active && (e->flags & ENF_SCOREITEM) == 0u &&
+        if ((e->flags & ENF_SCOREITEM) == 0u &&
             e->ey >= 0 && e->ey < PLAY_H - 16)
         {
             for (uint8_t t = 0; t < 3u; ++t)

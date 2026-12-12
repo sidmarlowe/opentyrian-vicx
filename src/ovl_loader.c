@@ -158,9 +158,10 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
         }
     }
 
-    /* Configure Gameplay VRAM mode (double-buffered 264x184 + Layer 1 TILE8 HUD) */
+    /* Configure Gameplay VRAM mode (double-buffered 264x184 + Layer 1 TILE8 HUD)
+     * and load authentic gameplay/HUD Palette 5 (TYR_PIC_03_PAL). */
     vicx_mode_gameplay(TYR_HUD_MAP_XRAM, TYR_HUD_TILES_XRAM);
-    vicx_load_palette_xram(TYR_PAL_BASE_XRAM);
+    vicx_load_palette_xram(TYR_PAL_BASE_XRAM + ((uint32_t)TYR_PIC_03_PAL * 1024UL));
 
     return true;
 }

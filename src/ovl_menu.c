@@ -230,22 +230,29 @@ SEC_OVL_MENU static void setup_new_game(uint8_t mode, uint8_t ep, uint8_t diff)
     g_state.game_mode   = mode;
     g_state.two_player  = (mode == GMODE_ARCADE_2P) ? 1u : 0u;
 
-    /* Starter ship: USP Talon (1) with Pulse-Cannon (1) + 10,000 starter credits */
-    g_player[0].ship_id     = (mode == GMODE_SUPER_ARC) ? 2u : 1u;
+    /* Authentic OpenTyrian starter ships per mode (tyrian2.c:3532):
+     *   Story: USP Talon (1), 1P Arcade: Stalker (8), 2P Arcade: Silver Ship (11),
+     *   Super Arcade: The Stalker 21.126 (13). */
+    uint8_t starter_ship = 1u;
+    if (mode == GMODE_ARCADE_1P)      starter_ship = 8u;
+    else if (mode == GMODE_ARCADE_2P) starter_ship = 11u;
+    else if (mode == GMODE_SUPER_ARC) starter_ship = 13u;
+
+    g_player[0].ship_id     = starter_ship;
     g_player[0].shield_id   = 1u;
     g_player[0].power_id    = 1u;
     g_player[0].front_port  = (mode == GMODE_SUPER_ARC) ? 15u : 1u;
     g_player[0].front_power = (mode == GMODE_SUPER_ARC) ? 4u : 1u;
     g_player[0].rear_port   = (mode == GMODE_SUPER_ARC) ? 11u : 0u;
     g_player[0].rear_power  = 1u;
-    g_player[0].cash        = 10000UL;
+    g_player[0].cash        = (mode == GMODE_STORY) ? (10000UL + (uint32_t)ep * 5000UL) : 0UL;
     g_player[0].score       = 0UL;
     g_player[0].is_alive    = 1u;
     tyr_apply_player_loadout(&g_player[0]);
 
     if (g_state.two_player)
     {
-        g_player[1].ship_id     = 2u;
+        g_player[1].ship_id     = 12u; /* Nort Ship / Dragonwing for P2 */
         g_player[1].shield_id   = 1u;
         g_player[1].power_id    = 1u;
         g_player[1].front_port  = 15u; /* Vulcan Cannon for P2 */
