@@ -49,7 +49,7 @@
 #define TYR_SPR1_WEAPONS   6u
 
 /* Maximum descriptors staged in C64 RAM ($E000) before automatic mid-frame flush */
-#define DMA_BATCH_MAX      192u
+#define DMA_BATCH_MAX      156u
 #define DMA_MENU_BATCH_MAX 46u
 
 /* Opaque dark-black index used for HUD wells on Layer 1 TILE8 */

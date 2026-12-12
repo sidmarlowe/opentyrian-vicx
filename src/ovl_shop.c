@@ -12,6 +12,7 @@
 #include "game/tyr_data.h"
 #include "hal/c64_io.h"
 #include "hal/overlay.h"
+#include "hal/sid_audio.h"
 #include "hal/vicx.h"
 #include "hal/vicx_blit.h"
 #include "tyr_assets.h"
@@ -280,6 +281,7 @@ SEC_OVL_SHOP static void run_upgrade_category(uint8_t cat)
                 if (p->cash + refund >= cost) { p->cash = p->cash + refund - cost; p->power_id = id; }
             }
             tyr_apply_player_loadout(p);
+            sid_play_sfx(SFX_ITEM);
             dirty = true;
         }
     }
@@ -320,14 +322,14 @@ SEC_OVL_SHOP static void run_upgrade_menu(void)
 
         sys_wait_frame();
         uint8_t nav = ui_poll_nav();
-        if (nav & UI_UP)        { sel = (sel == 0u) ? 6u : (uint8_t)(sel - 1u); dirty = true; }
-        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % 7u); dirty = true; }
-        else if (nav & UI_CANCEL) break;
+        if (nav & UI_UP)        { sel = (sel == 0u) ? 6u : (uint8_t)(sel - 1u); sid_play_sfx(SFX_CURSOR); dirty = true; }
+        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % 7u); sid_play_sfx(SFX_CURSOR); dirty = true; }
+        else if (nav & UI_CANCEL) { sid_play_sfx(SFX_SPRING); break; }
         else if (nav & UI_OK)
         {
-            if (sel == 0u)      run_upgrade_category(0u);
-            else if (sel == 1u) run_upgrade_category(1u);
-            else if (sel == 2u) run_upgrade_category(2u);
+            if (sel == 0u)      { sid_play_sfx(SFX_CLICK); run_upgrade_category(0u); }
+            else if (sel == 1u) { sid_play_sfx(SFX_CLICK); run_upgrade_category(1u); }
+            else if (sel == 2u) { sid_play_sfx(SFX_CLICK); run_upgrade_category(2u); }
             else if (sel == 3u)
             {
                 /* Upgrade Front Gun Power Level 1..11 */
@@ -337,11 +339,16 @@ SEC_OVL_SHOP static void run_upgrade_menu(void)
                 {
                     p->cash -= pcost;
                     p->front_power++;
+                    sid_play_sfx(SFX_POWERUP);
+                }
+                else
+                {
+                    sid_play_sfx(SFX_CLINK);
                 }
             }
-            else if (sel == 4u) run_upgrade_category(3u);
-            else if (sel == 5u) run_upgrade_category(4u);
-            else break;
+            else if (sel == 4u) { sid_play_sfx(SFX_CLICK); run_upgrade_category(3u); }
+            else if (sel == 5u) { sid_play_sfx(SFX_CLICK); run_upgrade_category(4u); }
+            else { sid_play_sfx(SFX_CLICK); break; }
             dirty = true;
         }
     }
@@ -357,7 +364,7 @@ SEC_OVL_SHOP_ENTRY uint8_t ovl_shop_run(void)
     }
 
     vicx_mode_menu();
-    c64_cls(0, 1);
+    sid_play_song(SONG_BUY_SELL);
     vicx_menu_load_pic(1u, true, true); /* pic #1: Ship Upgrade Shop frame + pal 0 */
 
     static const char *const shop_items[5] = {
@@ -396,11 +403,12 @@ SEC_OVL_SHOP_ENTRY uint8_t ovl_shop_run(void)
 
         sys_wait_frame();
         uint8_t nav = ui_poll_nav();
-        if (nav & UI_UP)        { sel = (sel == 0u) ? 4u : (uint8_t)(sel - 1u); dirty = true; }
-        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % 5u); dirty = true; }
-        else if (nav & UI_CANCEL) return APP_MENU;
+        if (nav & UI_UP)        { sel = (sel == 0u) ? 4u : (uint8_t)(sel - 1u); sid_play_sfx(SFX_CURSOR); dirty = true; }
+        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % 5u); sid_play_sfx(SFX_CURSOR); dirty = true; }
+        else if (nav & UI_CANCEL) { sid_play_sfx(SFX_SPRING); return APP_MENU; }
         else if (nav & UI_OK)
         {
+            sid_play_sfx(SFX_CLICK);
             if (sel == 0u)      return APP_PLAY;
             else if (sel == 1u) { run_upgrade_menu(); dirty = true; }
             else if (sel == 2u) { run_datacubes(); dirty = true; }

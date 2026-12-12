@@ -12,6 +12,7 @@
 #include "game/tyr_data.h"
 #include "hal/c64_io.h"
 #include "hal/overlay.h"
+#include "hal/sid_audio.h"
 #include "hal/vicx.h"
 #include "hal/vicx_blit.h"
 #include "tyr_assets.h"
@@ -26,6 +27,7 @@ SEC_OVL_MENU static uint8_t run_list_menu(const char *header,
     uint8_t sel = (start_sel < count) ? start_sel : 0u;
     bool dirty = true;
 
+    sid_play_song(SONG_HIGH_SCORE);
     vicx_menu_load_pic(2u, true, true); /* pic #2: red planet + grid */
 
     for (;;)
@@ -51,19 +53,23 @@ SEC_OVL_MENU static uint8_t run_list_menu(const char *header,
         if (nav & UI_UP)
         {
             sel = (sel == 0u) ? (uint8_t)(count - 1u) : (uint8_t)(sel - 1u);
+            sid_play_sfx(SFX_CURSOR);
             dirty = true;
         }
         else if (nav & UI_DOWN)
         {
             sel = (uint8_t)((sel + 1u) % count);
+            sid_play_sfx(SFX_CURSOR);
             dirty = true;
         }
         else if (nav & UI_OK)
         {
+            sid_play_sfx(SFX_CLICK);
             return sel;
         }
         else if (nav & UI_CANCEL)
         {
+            sid_play_sfx(SFX_SPRING);
             return 0xFFu;
         }
     }
@@ -78,6 +84,7 @@ SEC_OVL_MENU static void run_high_scores(void)
         "EPISODE 4: AN END TO FATE"
     };
 
+    sid_play_song(SONG_HIGH_SCORE);
     vicx_menu_load_pic(2u, true, true);
     vicx_menu_copy_backdrop_to_screen();
     blit_begin_frame();
@@ -97,7 +104,11 @@ SEC_OVL_MENU static void run_high_scores(void)
         sys_wait_frame();
         uint8_t nav = ui_poll_nav();
         if (nav & (UI_OK | UI_CANCEL))
+        {
+            sid_play_sfx(SFX_CLICK);
+            sid_play_song(SONG_TITLE);
             return;
+        }
     }
 }
 
@@ -105,6 +116,7 @@ SEC_OVL_MENU static void run_options_menu(void)
 {
     uint8_t sel = 0u;
     bool dirty = true;
+    sid_play_song(SONG_HIGH_SCORE);
     vicx_menu_load_pic(2u, true, true);
 
     for (;;)
@@ -139,16 +151,18 @@ SEC_OVL_MENU static void run_options_menu(void)
 
         sys_wait_frame();
         uint8_t nav = ui_poll_nav();
-        if (nav & UI_UP)        { sel = (sel == 0u) ? 4u : (uint8_t)(sel - 1u); dirty = true; }
-        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % 5u); dirty = true; }
-        else if (nav & UI_CANCEL) break;
+        if (nav & UI_UP)        { sel = (sel == 0u) ? 4u : (uint8_t)(sel - 1u); sid_play_sfx(SFX_CURSOR); dirty = true; }
+        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % 5u); sid_play_sfx(SFX_CURSOR); dirty = true; }
+        else if (nav & UI_CANCEL) { sid_play_sfx(SFX_SPRING); break; }
         else if (nav & (UI_OK | UI_LEFT | UI_RIGHT))
         {
             if (sel == 0u)      g_save.music_on ^= 1u;
             else if (sel == 1u) g_save.sfx_on ^= 1u;
             else if (sel == 2u) g_save.dual_sid ^= 1u;
             else if (sel == 3u) g_save.detail_level = (uint8_t)((g_save.detail_level + 1u) % 3u);
-            else if (sel == 4u && (nav & UI_OK)) break;
+            else if (sel == 4u && (nav & UI_OK)) { sid_play_sfx(SFX_CLICK); break; }
+            sid_apply_settings();
+            sid_play_sfx(SFX_CLICK);
             dirty = true;
         }
     }
@@ -159,6 +173,7 @@ SEC_OVL_MENU static bool run_load_menu(void)
 {
     uint8_t sel = 0u;
     bool dirty = true;
+    sid_play_song(SONG_HIGH_SCORE);
     vicx_menu_load_pic(2u, true, true);
 
     for (;;)
@@ -267,7 +282,7 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
     };
 
     vicx_mode_menu();
-    c64_cls(0, 1);
+    sid_play_song(SONG_TITLE);
 
     uint8_t sel = 0u;
     bool reload_title = true;
@@ -305,15 +320,18 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
         if (nav & UI_UP)
         {
             sel = (sel == 0u) ? 5u : (uint8_t)(sel - 1u);
+            sid_play_sfx(SFX_CURSOR);
             dirty = true;
         }
         else if (nav & UI_DOWN)
         {
             sel = (uint8_t)((sel + 1u) % 6u);
+            sid_play_sfx(SFX_CURSOR);
             dirty = true;
         }
         else if (nav & UI_OK)
         {
+            sid_play_sfx(SFX_CLICK);
             if (sel == 0u)
             {
                 uint8_t mode = run_list_menu("SELECT GAME MODE", mode_items, 4u, 0u);

@@ -12,6 +12,7 @@
 #include "game/tyr_data.h"
 #include "hal/c64_io.h"
 #include "hal/overlay.h"
+#include "hal/sid_audio.h"
 #include "hal/vicx.h"
 #include "hal/vicx_blit.h"
 #include "tyr_assets.h"
@@ -509,6 +510,7 @@ SEC_OVL_PLAY static void process_events(void)
         case 79: /* Boss Health Bar */
             g_state.boss_link = (uint8_t)cur.eventdat;
             g_state.boss_max_hp = 0u;
+            sid_play_sfx(SFX_WARNING);
             for (uint8_t i = 0; i < TYR_MAX_ENEMIES; ++i)
             {
                 if (g_enemy_avail[i] == 0u && g_enemies[i].linknum == g_state.boss_link)
@@ -590,6 +592,7 @@ SEC_OVL_PLAY static void damage_player(tyr_player_t *p, uint8_t dmg)
     if (p->shield >= dmg)
     {
         p->shield = (uint8_t)(p->shield - dmg);
+        sid_play_sfx(SFX_SHIELD_HIT);
     }
     else
     {
@@ -598,7 +601,8 @@ SEC_OVL_PLAY static void damage_player(tyr_player_t *p, uint8_t dmg)
         if (p->armor > rem)
             p->armor = (uint8_t)(p->armor - rem);
         else
-            p->armor = 1u; /* Keep playable during Phase 3 showcase; game-over flow in Phase 4 */
+            p->armor = 1u; /* Keep playable; game-over handled by mission exit */
+        sid_play_sfx(SFX_HULL_HIT);
     }
     spawn_explosion(p->x + 6, p->y + 6, 0, 0u);
 }
@@ -681,6 +685,7 @@ SEC_OVL_PLAY static void fire_weapon_port(tyr_player_t *p, uint8_t port_id,
         return;
     p->power_level = (uint8_t)(p->power_level - drain);
     *repeat_ctr = w.shotrepeat;
+    sid_play_sfx((w.sound > 0u && w.sound <= 29u) ? w.sound : SFX_WEAPON_1);
 
     uint8_t count = w.max;
     if (count == 0u) count = 1u;
@@ -800,6 +805,7 @@ SEC_OVL_PLAY static void update_and_draw_pshots(void)
                 {
                     e->armorleft = (uint8_t)(e->armorleft - sh->dmg);
                     spawn_explosion(sh->x, sh->y, 0, 0u);
+                    sid_play_sfx(SFX_ENEMY_HIT);
                 }
                 else
                 {
@@ -813,7 +819,14 @@ SEC_OVL_PLAY static void update_and_draw_pshots(void)
                     }
                     spawn_explosion(ex, e->ey, (int8_t)g_state.back_move, 1u);
                     if (e->size)
+                    {
                         spawn_explosion(ex + 10, e->ey + 10, (int8_t)g_state.back_move, 0u);
+                        sid_play_sfx(SFX_EXPLOSION_9);
+                    }
+                    else
+                    {
+                        sid_play_sfx(SFX_EXPLOSION_4);
+                    }
 
                     /* Death-spawn drop (powerup / coin / sub-enemy) */
                     if (e->enemydie > 0u)
@@ -950,10 +963,12 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start, uint8_t ra
                     {
                         p->cash  += (uint32_t)e->evalue;
                         p->score += (uint32_t)e->evalue;
+                        sid_play_sfx(SFX_ITEM);
                     }
                     else if (p->front_power < 11u)
                     {
                         p->front_power++;
+                        sid_play_sfx(SFX_POWERUP);
                     }
                 }
                 else if (e->armorleft != 255u && (e->flags & ENF_GROUND) == 0u)
@@ -1062,7 +1077,8 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
     hud_last_boss   = 0xFFu;
 
     init_stars();
-    c64_cls(0, 1);
+    *(volatile uint8_t *)0xD020u = 0u;
+    *(volatile uint8_t *)0xD021u = 0u;
 
     /* Rear mode indicator LED */
     hud_fill_rect(285u, 44u, 8u, 4u, 236u);

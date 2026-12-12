@@ -1,0 +1,224 @@
+/*
+ * OpenTyrian for C64 Ultimate / VIC-X
+ * Copyright (C) The OpenTyrian Development Team
+ * Copyright (C) 2026 [Author]
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * OVL_EXTRAS ($065000 -> runtime $5000): Tyrian SID Jukebox (all 41 tracks,
+ * live Single/Dual-SID toggle, real-time 6-voice SID register visualizer).
+ */
+#include "game/tyr_data.h"
+#include "hal/c64_io.h"
+#include "hal/overlay.h"
+#include "hal/sid_audio.h"
+#include "hal/vicx.h"
+#include "hal/vicx_blit.h"
+#include "tyr_assets.h"
+
+#include <string.h>
+
+#define JUK_VISIBLE_ROWS 7u
+
+static tyr_song_entry_t juk_cache[JUK_VISIBLE_ROWS];
+static uint8_t          juk_bar[6];
+
+SEC_OVL_EXTRAS static void fmt_two_digits(char *dst, uint8_t v)
+{
+    uint8_t tens = 0u;
+    while (v >= 10u) { v -= 10u; tens++; }
+    dst[0] = (char)('0' + tens);
+    dst[1] = (char)('0' + v);
+}
+
+SEC_OVL_EXTRAS static void load_visible_titles(uint8_t top)
+{
+    for (uint8_t i = 0; i < JUK_VISIBLE_ROWS; ++i)
+    {
+        uint8_t idx = (uint8_t)(top + i);
+        if (idx < TYR_SONG_COUNT)
+            sid_get_song_info(idx, &juk_cache[i]);
+        else
+            juk_cache[i].title[0] = '\0';
+    }
+}
+
+SEC_OVL_EXTRAS static void update_visualizer(void)
+{
+    for (uint8_t v = 0; v < 6u; ++v)
+    {
+        const volatile uint8_t *sh = (v < 3u) ? &sid1_shadow[v * 7u] : &sid2_shadow[(v - 3u) * 7u];
+        uint8_t ctrl = sh[4];
+        uint8_t fhi  = sh[1];
+        uint8_t target = 0u;
+        if (ctrl & 0x01u)
+        {
+            uint8_t lvl = (uint8_t)(8u + ((fhi >= 48u) ? 12u : (fhi >> 2)));
+            if (ctrl & 0x80u)
+                lvl = 20u;
+            target = (lvl > 22u) ? 22u : lvl;
+        }
+        if (target >= juk_bar[v])
+            juk_bar[v] = target;
+        else if (juk_bar[v] > 0u)
+            juk_bar[v] = (uint8_t)(juk_bar[v] - 1u);
+    }
+}
+
+SEC_OVL_EXTRAS static void draw_visualizer_bars(void)
+{
+    for (uint8_t v = 0; v < 6u; ++v)
+    {
+        int16_t bx = (int16_t)(38 + v * 42 + ((v >= 3u) ? 14 : 0));
+        blit_fill_clip(bx, 150, 28u, 24u, 0x01u);
+
+        uint8_t h = juk_bar[v];
+        if (h > 0u)
+        {
+            uint8_t col;
+            if (v < 3u)
+                col = (uint8_t)(0xF0u + 13u); /* bright red/gold on pal 8 */
+            else
+                col = g_save.dual_sid ? (uint8_t)(0xE0u + 12u) : 0x05u;
+            blit_fill_clip((int16_t)(bx + 2), (int16_t)(173 - h), 24u, h, col);
+        }
+    }
+}
+
+SEC_OVL_EXTRAS_ENTRY uint8_t ovl_extras_jukebox(void)
+{
+    vicx_mode_menu();
+    vicx_menu_load_pic(4u, true, true); /* pic #4: Tyrian planet + pal 8 */
+
+    uint8_t playing = sid_current_song();
+    if (playing >= TYR_SONG_COUNT)
+    {
+        playing = SONG_TITLE;
+        sid_play_song(playing);
+    }
+
+    uint8_t sel = playing;
+    uint8_t top = (sel > 3u) ? (uint8_t)(sel - 3u) : 0u;
+    if (top + JUK_VISIBLE_ROWS > TYR_SONG_COUNT)
+        top = (uint8_t)(TYR_SONG_COUNT - JUK_VISIBLE_ROWS);
+    uint8_t cached_top = 0xFFu;
+    bool    dirty = true;
+
+    memset(juk_bar, 0, sizeof(juk_bar));
+
+    for (;;)
+    {
+        if (top != cached_top)
+        {
+            cached_top = top;
+            load_visible_titles(top);
+            dirty = true;
+        }
+
+        update_visualizer();
+
+        if (dirty)
+        {
+            dirty = false;
+            vicx_menu_copy_backdrop_to_screen();
+            blit_begin_frame();
+
+            tyr_draw_text_center(160, 4, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "TYRIAN JUKEBOX");
+
+            char hdr[40] = "TRACK 00/41   ";
+            fmt_two_digits(&hdr[6], (uint8_t)(playing + 1u));
+            const char *mode_s = g_save.dual_sid ? "DUAL-SID $D400+$D420" : "SINGLE-SID $D400";
+            uint8_t p = 14u;
+            while (*mode_s && p < 39u)
+                hdr[p++] = *mode_s++;
+            hdr[p] = '\0';
+            tyr_draw_text_center(160, 26, TYR_FONT_TINY, TYR_STYLE_GOLD, true, hdr);
+
+            for (uint8_t i = 0; i < JUK_VISIBLE_ROWS; ++i)
+            {
+                uint8_t idx = (uint8_t)(top + i);
+                if (idx >= TYR_SONG_COUNT)
+                    break;
+
+                int16_t y = (int16_t)(38 + i * 15);
+                uint8_t st = (idx == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
+
+                char row[32];
+                row[0] = (idx == playing) ? '>' : ' ';
+                fmt_two_digits(&row[1], (uint8_t)(idx + 1u));
+                row[3] = ' ';
+                uint8_t k = 0u;
+                while (juk_cache[i].title[k] && k < 24u)
+                {
+                    row[4u + k] = juk_cache[i].title[k];
+                    k++;
+                }
+                row[4u + k] = '\0';
+
+                tyr_draw_text(10, y, TYR_FONT_SMALL, st, true, row);
+            }
+
+            static const char *const v_lbl[6] = { "V1", "V2", "V3", "V4", "V5", "V6" };
+            for (uint8_t v = 0; v < 6u; ++v)
+            {
+                int16_t bx = (int16_t)(38 + v * 42 + ((v >= 3u) ? 14 : 0));
+                tyr_draw_text((int16_t)(bx + 8), 176, TYR_FONT_TINY,
+                              (v < 3u || g_save.dual_sid) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER,
+                              true, v_lbl[v]);
+            }
+            tyr_draw_text_center(160, 189, TYR_FONT_TINY, TYR_STYLE_GOLD, true,
+                                 "UP/DN:TRACK  FIRE:PLAY  L/R:CHIP  STOP:EXIT");
+            draw_visualizer_bars();
+            blit_end_frame_flip();
+        }
+        else
+        {
+            /* Fast per-frame equalizer bar refresh (12 DMA fills, 1 flush) */
+            blit_begin_frame();
+            draw_visualizer_bars();
+            blit_end_frame_flip();
+        }
+
+        sys_wait_frame();
+        uint8_t nav = ui_poll_nav();
+        if (nav & UI_UP)
+        {
+            sel = (sel == 0u) ? (uint8_t)(TYR_SONG_COUNT - 1u) : (uint8_t)(sel - 1u);
+            if (sel < top)
+                top = sel;
+            else if (sel >= top + JUK_VISIBLE_ROWS)
+                top = (uint8_t)(sel - JUK_VISIBLE_ROWS + 1u);
+            sid_play_sfx(SFX_CURSOR);
+            dirty = true;
+        }
+        else if (nav & UI_DOWN)
+        {
+            sel = (uint8_t)((sel + 1u) % TYR_SONG_COUNT);
+            if (sel < top)
+                top = sel;
+            else if (sel >= top + JUK_VISIBLE_ROWS)
+                top = (uint8_t)(sel - JUK_VISIBLE_ROWS + 1u);
+            sid_play_sfx(SFX_CURSOR);
+            dirty = true;
+        }
+        else if (nav & (UI_LEFT | UI_RIGHT))
+        {
+            g_save.dual_sid ^= 1u;
+            sid_apply_settings();
+            sid_play_sfx(SFX_CLICK);
+            dirty = true;
+        }
+        else if (nav & UI_OK)
+        {
+            playing = sel;
+            sid_play_song(playing);
+            dirty = true;
+        }
+        else if (nav & UI_CANCEL)
+        {
+            (void)tyr_save_commit();
+            sid_play_sfx(SFX_SPRING);
+            return APP_MENU;
+        }
+    }
+}

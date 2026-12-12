@@ -11,9 +11,15 @@ XRAM directory tables and build/tyr_assets.h, plus optional PNG previews.
 """
 
 import argparse
+import pickle
 import struct
+import sys
 from pathlib import Path
 from PIL import Image
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lds2sid
 
 # Palette index per picture in tyrian.pic (1-based IDs 1..13 -> 0-based index)
 PCX_PAL = [0, 7, 5, 8, 10, 5, 18, 19, 19, 20, 21, 22, 5]
@@ -868,6 +874,42 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         raw_dir[fname] = (alloc(blob), len(blob))
         cursor = align256(cursor)
 
+    # 8. Convert & pack all 41 LDS music tracks as 256-byte paged SID streams
+    mus_path = find_ci(data_dir, "music.mus")
+    cache_path = build_dir / "sid_music_cache.pkl"
+    lds_src = Path(__file__).resolve().parent / "lds2sid.py"
+    cache_sig = (mus_path.stat().st_size, int(lds_src.stat().st_mtime_ns))
+    songs = None
+    if cache_path.exists():
+        try:
+            with cache_path.open("rb") as f:
+                saved_sig, saved_songs = pickle.load(f)
+            if saved_sig == cache_sig:
+                songs = saved_songs
+        except Exception:
+            songs = None
+    if songs is None:
+        songs = lds2sid.convert_all_songs(mus_path)
+        with cache_path.open("wb") as f:
+            pickle.dump((cache_sig, songs), f, protocol=pickle.HIGHEST_PROTOCOL)
+
+    cursor = align256(cursor)
+    songs_dir_blob = bytearray()
+    for s in songs:
+        cursor = align256(cursor)
+        s_addr = alloc(s["stream"])
+        assert (s_addr & 0xFF) == 0
+        base_page = s_addr >> 8
+        end_page = base_page + s["pages"]
+        loop_page = base_page + s["loop_page"]
+        title_b = s["title"].upper().encode("ascii", "replace")[:31]
+        title_pad = title_b + bytes(32 - len(title_b))
+        songs_dir_blob.extend(struct.pack("<HHHH", base_page, end_page, loop_page, min(65535, s["frames"])))
+        songs_dir_blob.extend(title_pad)
+    cursor = align256(cursor)
+    songs_dir_xram = alloc(bytes(songs_dir_blob))
+    cursor = align256(cursor)
+
     # Emit C header with exact XRAM offsets for resident & overlays
     hdr = build_dir / "tyr_assets.h"
     lines = [
@@ -892,6 +934,8 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         f"#define TYR_MISSIONS_PER_EP   {MAX_MISSIONS_PER_EP}u",
         f"#define TYR_CUBES_XRAM        0x{cubes_xram:06X}UL",
         f"#define TYR_CUBES_PER_EP      {MAX_CUBES_PER_EP}u",
+        f"#define TYR_SONGS_DIR_XRAM    0x{songs_dir_xram:06X}UL",
+        f"#define TYR_SONG_COUNT        {len(songs)}u",
         "",
         "/* Sprite2 bank IDs: 0..4 = tyrian.shp sheets 8..12, 5..38 = newsh* */",
         "#define TYR_BANK_SHOTS1       0u  /* spriteSheet8 */",
@@ -948,7 +992,7 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
     print(
         f"  tyr_pack: {len(pals)} palettes, {len(pics)} pics, HUD (242 tiles), {total_bg_tiles} bg tiles, "
         f"{spr1_count} spr1, {font_glyph_count} font glyphs, {spr2_count} spr2 ({len(spr2_banks)} banks), "
-        f"{total_levels} levels, {total_missions} missions, {total_cubes} cubes, 2 item DBs -> "
+        f"{total_levels} levels, {total_missions} missions, {total_cubes} cubes, {len(songs)} SID songs, 2 item DBs -> "
         f"{(cursor - XRAM_ASSETS_BASE) / (1024 * 1024):.2f} MB XRAM (ends at ${cursor:06X})"
     )
 

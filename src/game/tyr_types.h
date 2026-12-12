@@ -422,4 +422,15 @@ typedef struct {
     spr2_bank_info_t bank_explosions;   /* newsh6 */
 } tyr_game_state_t;
 
+/* SID music directory entry packed in XRAM (40 bytes) */
+typedef struct {
+    uint16_t base_page;     /* XRAM start address >> 8 */
+    uint16_t end_page;      /* XRAM exclusive end page */
+    uint16_t loop_page;     /* XRAM loop target page */
+    uint16_t frames;        /* total song length in 50 Hz frames */
+    char     title[32];     /* NUL-terminated song title */
+} tyr_song_entry_t;
+
+_Static_assert(sizeof(tyr_song_entry_t) == 40, "tyr_song_entry_t size");
+
 #endif /* GAME_TYR_TYPES_H */

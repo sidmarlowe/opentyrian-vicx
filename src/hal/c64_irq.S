@@ -61,8 +61,10 @@ vicx_irq_handler:
     beq 1f
     sta 0xD04A          /* write 1 to clear */
     inc irq_frames
-    bne 1f
+    bne 2f
     inc irq_frames + 1
+2:
+    jsr sid_irq_tick
 1:
     pla
     rti

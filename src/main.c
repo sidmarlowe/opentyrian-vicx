@@ -12,6 +12,7 @@
 #include "game/tyr_data.h"
 #include "hal/c64_io.h"
 #include "hal/overlay.h"
+#include "hal/sid_audio.h"
 #include "hal/vicx.h"
 
 #include <stdint.h>
@@ -23,9 +24,11 @@ extern uint8_t ovl_menu_run(void);
 extern uint8_t ovl_shop_run(void);
 extern bool    ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player);
 extern uint8_t ovl_play_mission(void);
+extern uint8_t ovl_extras_jukebox(void);
 
 static void halt_msg(const char *line1, const char *line2)
 {
+    sid_stop_song();
     VICX_CTRL = 0;
     c64_cls(0, 1);
     c64_print(2, 10, line1);
@@ -82,6 +85,8 @@ int main(void)
     sys_init();
     tyr_srand(0x1995u);
     tyr_save_init();
+    c64_cls(0, 1); /* clear boot banner so VIC-II text never peeks through color 0 */
+    sid_init();
 
 #if defined(TYR_BOOT_SHOP)
     init_quick_start();
@@ -89,6 +94,8 @@ int main(void)
 #elif defined(TYR_BOOT_PLAY)
     init_quick_start();
     app_state_t state = APP_PLAY;
+#elif defined(TYR_BOOT_JUKEBOX)
+    app_state_t state = APP_JUKEBOX;
 #else
     app_state_t state = APP_MENU;
 #endif
@@ -124,6 +131,7 @@ int main(void)
 
             if (!ovl_load(OVL_ID_PLAY))
                 halt_msg("OVL_PLAY LOAD FAILED", "CHECK OPENTYRIAN.REU");
+            sid_play_song(m.song_id);
             uint8_t cleared = ovl_play_mission();
 
             /* Record high score */
@@ -154,9 +162,15 @@ int main(void)
                 state = (g_state.game_mode == GMODE_STORY) ? APP_SHOP : APP_MENU;
             }
         }
+        else if (state == APP_JUKEBOX)
+        {
+            if (!ovl_load(OVL_ID_EXTRAS))
+                halt_msg("OVL_EXTRAS LOAD FAILED", "CHECK OPENTYRIAN.REU");
+            state = (app_state_t)ovl_extras_jukebox();
+        }
         else
         {
-            /* APP_JUKEBOX / APP_DESTRUCT wired in Phases 5 & 6 */
+            /* APP_DESTRUCT wired in Phase 6 */
             state = APP_MENU;
         }
     }

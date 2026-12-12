@@ -8,6 +8,7 @@
  * probes, joystick & keyboard matrix input, and UCI REU auto-loader.
  */
 #include "hal/c64_io.h"
+#include "hal/sid_audio.h"
 #include "hal/vicx.h"
 
 #include <string.h>
@@ -63,6 +64,7 @@ void sys_wait_frame(void)
     while (irq_frames == f)
         ;
     last_irq_frame = irq_frames;
+    sid_service();
 }
 
 /* Fixed-point accumulator pacing logic to ~35 Hz on both PAL (50 Hz) and NTSC (60 Hz).
@@ -72,6 +74,7 @@ void sys_wait_tyrian_tick(void)
     const uint16_t hz = sys_is_pal ? 50u : 60u;
     while (tick_accum < hz)
     {
+        sid_service();
         uint16_t now = irq_frames;
         if (now == last_irq_frame)
             continue;
@@ -82,6 +85,7 @@ void sys_wait_tyrian_tick(void)
         tick_accum += (uint16_t)(elapsed * 35u);
     }
     tick_accum -= hz;
+    sid_service();
 }
 
 void probe_begin(void)
