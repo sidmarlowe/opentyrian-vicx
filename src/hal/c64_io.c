@@ -125,6 +125,39 @@ bool key_down(uint8_t row, uint8_t col)
     return (key_matrix[row] & (uint8_t)(1u << col)) != 0;
 }
 
+static uint8_t ui_prev_raw = 0u;
+static uint8_t ui_hold_cnt = 0u;
+
+uint8_t ui_poll_nav(void)
+{
+    uint8_t joy = joy_read(2u);
+    key_poll();
+
+    uint8_t cur = 0u;
+    if ((joy & JOY_UP)    || key_down(1, 1)) cur |= UI_UP;     /* W */
+    if ((joy & JOY_DOWN)  || key_down(1, 5)) cur |= UI_DOWN;   /* S */
+    if ((joy & JOY_LEFT)  || key_down(1, 2)) cur |= UI_LEFT;   /* A */
+    if ((joy & JOY_RIGHT) || key_down(2, 2)) cur |= UI_RIGHT;  /* D */
+    if ((joy & JOY_FIRE)  || key_space() || key_return()) cur |= UI_OK;
+    if (key_runstop()) cur |= UI_CANCEL;
+
+    uint8_t edges = (uint8_t)(cur & (uint8_t)(~ui_prev_raw));
+    if (cur == ui_prev_raw && (cur & (UI_UP | UI_DOWN | UI_LEFT | UI_RIGHT)))
+    {
+        if (++ui_hold_cnt >= 12u)
+        {
+            ui_hold_cnt = 8u;
+            edges |= (uint8_t)(cur & (UI_UP | UI_DOWN | UI_LEFT | UI_RIGHT));
+        }
+    }
+    else
+    {
+        ui_hold_cnt = 0u;
+    }
+    ui_prev_raw = cur;
+    return edges;
+}
+
 /* --- Ultimate Command Interface (UCI) REU auto-loader --- */
 
 bool uci_present(void)
@@ -227,6 +260,97 @@ bool uci_load_reu(const char *filename, const char *expected_sig16)
     if (!ok)
         return false;
     return reu_check_sig(expected_sig16);
+}
+
+bool uci_save_file(const char *filename, const void *data, uint16_t len)
+{
+    if (!uci_present())
+        return false;
+
+    UCI_CTRL = 0x0C;
+    /* DOS1 OPEN_FILE: FA_WRITE | FA_CREATE_ALWAYS (0x0A) */
+    UCI_CMD = 0x01;
+    UCI_CMD = 0x02;
+    UCI_CMD = 0x0A;
+    for (const char *s = filename; *s; ++s)
+        UCI_CMD = (uint8_t)*s;
+    if (!uci_exec(64u))
+        return false;
+
+    const uint8_t *p = (const uint8_t *)data;
+    uint16_t rem = len;
+    bool ok = true;
+    while (rem > 0u && ok)
+    {
+        uint16_t chunk = (rem > 256u) ? 256u : rem;
+        UCI_CMD = 0x01;
+        UCI_CMD = 0x05; /* WRITE_DATA */
+        UCI_CMD = 0x00;
+        UCI_CMD = 0x00;
+        for (uint16_t i = 0; i < chunk; ++i)
+            UCI_CMD = p[i];
+        ok = uci_exec(64u);
+        p += chunk;
+        rem -= chunk;
+    }
+
+    UCI_CMD = 0x01;
+    UCI_CMD = 0x03; /* CLOSE_FILE */
+    (void)uci_exec(64u);
+    return ok;
+}
+
+bool uci_load_file(const char *filename, void *data, uint16_t len)
+{
+    if (!uci_present())
+        return false;
+
+    UCI_CTRL = 0x0C;
+    if (!uci_open_read(filename))
+        return false;
+
+    uint8_t *dst = (uint8_t *)data;
+    uint16_t got = 0u;
+    while (got < len)
+    {
+        uint16_t chunk = (uint16_t)((len - got > 256u) ? 256u : (len - got));
+        UCI_CMD = 0x01;
+        UCI_CMD = 0x04; /* READ_DATA */
+        UCI_CMD = (uint8_t)(chunk & 0xFFu);
+        UCI_CMD = (uint8_t)(chunk >> 8);
+        UCI_CTRL = 0x01;
+
+        uint8_t p = 64u;
+        uint16_t spins = 0u;
+        for (;;)
+        {
+            uint8_t st = UCI_CTRL;
+            if ((st & 0x31u) != 0x10u && (st & 0x01u) == 0u)
+                break;
+            if (++spins == 0u && --p == 0u)
+            {
+                UCI_CTRL = 0x04;
+                goto fail_close;
+            }
+        }
+        uint16_t read_now = 0u;
+        while ((UCI_CTRL & 0x80u) && got < len)
+        {
+            dst[got++] = UCI_RESP;
+            read_now++;
+        }
+        while (UCI_CTRL & 0x80u) (void)UCI_RESP;
+        while (UCI_CTRL & 0x40u) (void)UCI_STAT;
+        if (UCI_CTRL & 0x30u) UCI_CTRL = 0x02;
+        if (read_now == 0u)
+            break;
+    }
+
+fail_close:
+    UCI_CMD = 0x01;
+    UCI_CMD = 0x03; /* CLOSE_FILE */
+    (void)uci_exec(64u);
+    return got == len;
 }
 
 void c64_print_u16(uint8_t col, uint8_t row, uint16_t val)

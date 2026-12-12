@@ -27,7 +27,34 @@ static uint16_t cur_clip_w = PLAY_W;
 static uint16_t cur_clip_h = PLAY_H;
 static uint16_t cur_dst_stride = PLAY_STRIDE;
 static uint32_t cur_list_vram = VRAM_DMALIST;
+static uint16_t cur_batch_max = DMA_BATCH_MAX;
 static bool     gameplay_active = false;
+
+static const uint32_t pic_xram_tbl[13] = {
+    TYR_PIC_01_XRAM, TYR_PIC_02_XRAM, TYR_PIC_03_XRAM, TYR_PIC_04_XRAM,
+    TYR_PIC_05_XRAM, TYR_PIC_06_XRAM, TYR_PIC_07_XRAM, TYR_PIC_08_XRAM,
+    TYR_PIC_09_XRAM, TYR_PIC_10_XRAM, TYR_PIC_11_XRAM, TYR_PIC_12_XRAM,
+    TYR_PIC_13_XRAM
+};
+
+static const uint8_t pic_pal_tbl[13] = {
+    TYR_PIC_01_PAL, TYR_PIC_02_PAL, TYR_PIC_03_PAL, TYR_PIC_04_PAL,
+    TYR_PIC_05_PAL, TYR_PIC_06_PAL, TYR_PIC_07_PAL, TYR_PIC_08_PAL,
+    TYR_PIC_09_PAL, TYR_PIC_10_PAL, TYR_PIC_11_PAL, TYR_PIC_12_PAL,
+    TYR_PIC_13_PAL
+};
+
+/* ASCII (0..127) -> Tyrian font glyph index (matching fonthand.c) */
+static const int8_t font_ascii_map[128] = {
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,26,33,60,61,62,-1,32,64,65,63,84,29,83,28,80,
+    79,70,71,72,73,74,75,76,77,78,31,30,-1,85,-1,27,
+    -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
+    15,16,17,18,19,20,21,22,23,24,25,68,82,69,-1,-1,
+    -1,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,
+    49,50,51,52,53,54,55,56,57,58,59,66,81,67,-1,-1
+};
 
 static void set_layer1_tile8(uint32_t map_vram, uint32_t tile_vram)
 {
@@ -60,6 +87,7 @@ void vicx_mode_menu(void)
     cur_clip_h = 200u;
     cur_dst_stride = 320u;
     cur_list_vram = VRAM_MENU_DMALIST;
+    cur_batch_max = DMA_MENU_BATCH_MAX;
     dma_count = 0;
 
     vicx_set_layer0_bitmap8(VRAM_MENU_SCREEN, 320u);
@@ -97,9 +125,42 @@ void vicx_mode_gameplay(uint32_t hud_map_xram, uint32_t hud_tiles_xram)
     cur_clip_h = PLAY_H;
     cur_dst_stride = PLAY_STRIDE;
     cur_list_vram = VRAM_DMALIST;
+    cur_batch_max = DMA_BATCH_MAX;
     dma_count = 0;
 
     VICX_CTRL = VICX_CTRL_L0 | VICX_CTRL_L1 | VICX_CTRL_BGTRANS;
+}
+
+void vicx_menu_load_pic(uint8_t pic_id_1based, bool to_backdrop, bool load_pal)
+{
+    if (pic_id_1based < 1u || pic_id_1based > 13u)
+        return;
+    uint8_t idx = (uint8_t)(pic_id_1based - 1u);
+    uint32_t dst = to_backdrop ? VRAM_MENU_BACKDROP : VRAM_MENU_SCREEN;
+    vicx_dma_copy_xram_to_vram(pic_xram_tbl[idx], dst, 64000u);
+    if (load_pal)
+        vicx_load_palette_xram(TYR_PAL_BASE_XRAM + ((uint32_t)pic_pal_tbl[idx] * 1024UL));
+}
+
+void vicx_fade_palette_xram(uint32_t pal_xram, uint8_t steps, bool fade_in)
+{
+    uint8_t src[1024];
+    reu_read(src, pal_xram, 1024u);
+    if (steps == 0u) steps = 1u;
+
+    for (uint8_t s = 0; s <= steps; ++s)
+    {
+        uint8_t lvl = fade_in ? s : (uint8_t)(steps - s);
+        sys_wait_frame();
+        vicx_p0_set(VICX_PALETTE, VICX_STEP_1);
+        for (uint16_t i = 0; i < 1024u; i += 4u)
+        {
+            VICX_P0_DATA = (uint8_t)(((uint16_t)src[i + 0u] * lvl) / steps);
+            VICX_P0_DATA = (uint8_t)(((uint16_t)src[i + 1u] * lvl) / steps);
+            VICX_P0_DATA = (uint8_t)(((uint16_t)src[i + 2u] * lvl) / steps);
+            VICX_P0_DATA = 0;
+        }
+    }
 }
 
 void vicx_menu_copy_backdrop_to_screen(void)
@@ -224,7 +285,7 @@ static void emit_2d_blit(uint8_t op, int16_t x, int16_t y, uint8_t w, uint8_t h,
     if (cw <= 0 || ch <= 0)
         return;
 
-    if (dma_count >= DMA_BATCH_MAX)
+    if (dma_count >= cur_batch_max)
         blit_flush();
 
     vicx_dma_desc_t *d = &dma_stage[dma_count++];
@@ -253,7 +314,7 @@ void blit_rect_masked_clip(int16_t x, int16_t y, uint8_t w, uint8_t h,
     emit_2d_blit(VICX_DMA_MASKED, x, y, w, h, xram_src, src_stride);
 }
 
-void blit_fill_clip(int16_t x, int16_t y, uint8_t w, uint8_t h, uint8_t color)
+void blit_fill_clip(int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t color)
 {
     int16_t cw = (int16_t)w;
     int16_t ch = (int16_t)h;
@@ -264,7 +325,7 @@ void blit_fill_clip(int16_t x, int16_t y, uint8_t w, uint8_t h, uint8_t color)
     if (cw <= 0 || ch <= 0)
         return;
 
-    if (dma_count >= DMA_BATCH_MAX)
+    if (dma_count >= cur_batch_max)
         blit_flush();
 
     vicx_dma_desc_t *d = &dma_stage[dma_count++];
@@ -279,6 +340,129 @@ void blit_fill_clip(int16_t x, int16_t y, uint8_t w, uint8_t h, uint8_t color)
     d->fill    = color;
     d->trans   = 0;
     d->next    = VICX_DMA_NONE;
+}
+
+void blit_spr1(int16_t x, int16_t y, uint8_t table, uint8_t index)
+{
+    if (table >= 7u || index >= 151u)
+        return;
+    spr1_info_t info;
+    uint32_t ofs = ((uint32_t)table * 151u + index) * sizeof(spr1_info_t);
+    reu_read(&info, TYR_SPR1_DIR_XRAM + ofs, sizeof(info));
+    if (info.xram_addr == 0 || info.width == 0 || info.height == 0)
+        return;
+
+    int16_t sx = 0, sy = 0;
+    int16_t cw = (int16_t)info.width;
+    int16_t ch = (int16_t)info.height;
+    if (x < 0) { sx = -x; cw += x; x = 0; }
+    if (y < 0) { sy = -y; ch += y; y = 0; }
+    if (x + cw > (int16_t)cur_clip_w) cw = (int16_t)cur_clip_w - x;
+    if (y + ch > (int16_t)cur_clip_h) ch = (int16_t)cur_clip_h - y;
+    if (cw <= 0 || ch <= 0)
+        return;
+
+    if (dma_count >= cur_batch_max)
+        blit_flush();
+
+    vicx_dma_desc_t *d = &dma_stage[dma_count++];
+    d->op      = VICX_DMA_MASKED;
+    d->flags   = VICX_DMA_SRC_XRAM | VICX_DMA_DST_VRAM | VICX_DMA_2D;
+    d->src     = info.xram_addr + (uint32_t)((uint16_t)sy * info.width + (uint16_t)sx);
+    d->dst     = cur_back_vram + ((uint32_t)(uint16_t)y * cur_dst_stride) + (uint16_t)x;
+    d->len     = (uint16_t)cw;
+    d->height  = (uint16_t)ch;
+    d->sstride = info.width;
+    d->dstride = cur_dst_stride;
+    d->fill    = 0;
+    d->trans   = 0;
+    d->next    = VICX_DMA_NONE;
+}
+
+static bool get_font_glyph(uint8_t font, uint8_t style, char ch, spr1_info_t *out)
+{
+    uint8_t uc = (uint8_t)ch;
+    if (font >= 3u || style >= 3u || uc >= 128u)
+        return false;
+    int8_t gid = font_ascii_map[uc];
+    if (gid < 0)
+        return false;
+    uint32_t idx = (((uint32_t)font * 3u + style) * 128u) + (uint32_t)(uint8_t)gid;
+    reu_read(out, TYR_FONT_DIR_XRAM + idx * sizeof(spr1_info_t), sizeof(*out));
+    return out->xram_addr != 0 && out->width > 0 && out->height > 0;
+}
+
+uint16_t tyr_text_width(uint8_t font, const char *s)
+{
+    uint16_t w = 0;
+    spr1_info_t g;
+    while (*s)
+    {
+        char c = *s++;
+        if (c == ' ')
+            w += (font == TYR_FONT_TINY) ? 4u : 6u;
+        else if (get_font_glyph(font, TYR_STYLE_SILVER, c, &g))
+            w += (uint16_t)(g.width + 1u);
+    }
+    return w;
+}
+
+void tyr_draw_text(int16_t x, int16_t y, uint8_t font, uint8_t style,
+                   bool shadow, const char *s)
+{
+    spr1_info_t g, gs;
+    while (*s)
+    {
+        char c = *s++;
+        if (c == ' ')
+        {
+            x += (font == TYR_FONT_TINY) ? 4 : 6;
+            continue;
+        }
+        if (get_font_glyph(font, style, c, &g))
+        {
+            if (shadow && get_font_glyph(font, TYR_STYLE_SHADOW, c, &gs))
+                emit_2d_blit(VICX_DMA_MASKED, (int16_t)(x + 1), (int16_t)(y + 1),
+                             (uint8_t)gs.width, (uint8_t)gs.height, gs.xram_addr, gs.width);
+            emit_2d_blit(VICX_DMA_MASKED, x, y,
+                         (uint8_t)g.width, (uint8_t)g.height, g.xram_addr, g.width);
+            x += (int16_t)(g.width + 1);
+        }
+    }
+}
+
+void tyr_draw_text_center(int16_t cx, int16_t y, uint8_t font, uint8_t style,
+                          bool shadow, const char *s)
+{
+    uint16_t w = tyr_text_width(font, s);
+    tyr_draw_text((int16_t)(cx - (int16_t)(w >> 1)), y, font, style, shadow, s);
+}
+
+void tyr_draw_u32(int16_t x, int16_t y, uint8_t font, uint8_t style, uint32_t val)
+{
+    static const uint32_t p10[8] = {
+        10000000UL, 1000000UL, 100000UL, 10000UL, 1000UL, 100UL, 10UL, 1UL
+    };
+    char buf[9];
+    uint8_t out = 0u;
+    bool started = false;
+    for (uint8_t i = 0; i < 8u; ++i)
+    {
+        uint8_t d = 0u;
+        uint32_t sub = p10[i];
+        while (val >= sub)
+        {
+            val -= sub;
+            d++;
+        }
+        if (d > 0u || started || i == 7u)
+        {
+            started = true;
+            buf[out++] = (char)('0' + d);
+        }
+    }
+    buf[out] = '\0';
+    tyr_draw_text(x, y, font, style, true, buf);
 }
 
 void blit_tile24x28_opaque(int16_t x, int16_t y, uint32_t xram_src)

@@ -31,10 +31,26 @@
 /* Menu/Shop Mode 128 KB VRAM layout */
 #define VRAM_MENU_SCREEN   0x00000UL /* 64,000 B ($00000-$0F9FF, 320x200) */
 #define VRAM_MENU_BACKDROP 0x10000UL /* 64,000 B ($10000-$1F9FF, VGAScreen2) */
-#define VRAM_MENU_DMALIST  0x0FA00UL /*  1,536 B (48 descs) */
+#define VRAM_MENU_DMALIST  0x0FA00UL /*  1,536 B (48 descs per batch; auto-flushes!) */
+
+/* Font IDs (matching tyrian.shp tables 0..2) and pre-baked color styles */
+#define TYR_FONT_LARGE     0u
+#define TYR_FONT_SMALL     1u
+#define TYR_FONT_TINY      2u
+
+#define TYR_STYLE_SILVER   0u
+#define TYR_STYLE_GOLD     1u
+#define TYR_STYLE_SHADOW   2u
+
+/* Sprite1 table IDs (matching tyrian.shp tables 0..6) */
+#define TYR_SPR1_PLANETS   3u
+#define TYR_SPR1_FACES     4u
+#define TYR_SPR1_OPTIONS   5u
+#define TYR_SPR1_WEAPONS   6u
 
 /* Maximum descriptors staged in C64 RAM ($E000) before automatic mid-frame flush */
 #define DMA_BATCH_MAX      192u
+#define DMA_MENU_BATCH_MAX 46u
 
 /* Opaque dark-black index used for HUD wells on Layer 1 TILE8 */
 #define HUD_OPAQUE_BLACK   0x01u
@@ -46,17 +62,19 @@ typedef struct __attribute__((packed)) {
     uint16_t reserved;
 } spr2_bank_info_t;
 
-/* Runtime Sprite1 entry in XRAM */
+/* Runtime Sprite1 / Font glyph directory entry in XRAM */
 typedef struct __attribute__((packed)) {
     uint32_t xram_addr;
     uint16_t width;
     uint16_t height;
 } spr1_info_t;
 
-/* Mode switching */
+/* Mode switching & menu picture helpers */
 void     vicx_mode_menu(void);
 void     vicx_mode_gameplay(uint32_t hud_map_xram, uint32_t hud_tiles_xram);
+void     vicx_menu_load_pic(uint8_t pic_id_1based, bool to_backdrop, bool load_pal);
 void     vicx_menu_copy_backdrop_to_screen(void);
+void     vicx_fade_palette_xram(uint32_t pal_xram, uint8_t steps, bool fade_in);
 
 /* Frame & batch lifecycle */
 void     blit_begin_frame(void);
@@ -69,7 +87,7 @@ void     blit_rect_copy_clip(int16_t x, int16_t y, uint8_t w, uint8_t h,
                              uint32_t xram_src, uint16_t src_stride);
 void     blit_rect_masked_clip(int16_t x, int16_t y, uint8_t w, uint8_t h,
                                uint32_t xram_src, uint16_t src_stride);
-void     blit_fill_clip(int16_t x, int16_t y, uint8_t w, uint8_t h, uint8_t color);
+void     blit_fill_clip(int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t color);
 
 /* Tyrian-specific fast blitters */
 void     blit_tile24x28_opaque(int16_t x, int16_t y, uint32_t xram_src);
@@ -77,6 +95,15 @@ void     blit_tile24x28_masked(int16_t x, int16_t y, uint32_t xram_src);
 void     blit_sprite2(int16_t x, int16_t y, uint32_t xram_src);
 void     blit_sprite2x2(int16_t x, int16_t y,
                         uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br);
+void     blit_spr1(int16_t x, int16_t y, uint8_t table, uint8_t index);
+
+/* Tyrian bitmap font renderer (DMA-accelerated) */
+uint16_t tyr_text_width(uint8_t font, const char *s);
+void     tyr_draw_text(int16_t x, int16_t y, uint8_t font, uint8_t style,
+                       bool shadow, const char *s);
+void     tyr_draw_text_center(int16_t cx, int16_t y, uint8_t font, uint8_t style,
+                              bool shadow, const char *s);
+void     tyr_draw_u32(int16_t x, int16_t y, uint8_t font, uint8_t style, uint32_t val);
 
 /* Layer 1 writable HUD helpers (coordinates in 320x200 screen space) */
 void     hud_put_pixel(uint16_t x, uint16_t y, uint8_t color);

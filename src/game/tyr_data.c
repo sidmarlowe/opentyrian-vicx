@@ -7,6 +7,7 @@
  * Resident XRAM database accessors, cached lookups, and entity pools.
  */
 #include "game/tyr_data.h"
+#include "hal/c64_io.h"
 #include "hal/vicx.h"
 #include "tyr_assets.h"
 
@@ -15,6 +16,7 @@
 /* Shared resident BSS entity pools ($A000-$CFFF) */
 tyr_game_state_t g_state;
 tyr_player_t     g_player[2];
+tyr_save_file_t  g_save;
 tyr_enemy_t      g_enemies[TYR_MAX_ENEMIES];
 uint8_t          g_enemy_avail[TYR_MAX_ENEMIES];
 tyr_pshot_t      g_pshots[TYR_MAX_PSHOTS];
@@ -87,6 +89,146 @@ void tyr_get_power(uint8_t id, tyr_power_t *out)
     if (id > 6u) id = 1u;
     uint32_t base = use_ep4_db() ? TYR_DB1_POWER_XRAM : TYR_DB0_POWER_XRAM;
     reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+}
+
+void tyr_get_option(uint8_t id, tyr_option_t *out)
+{
+    if (id > 30u) id = 0u;
+    uint32_t base = use_ep4_db() ? TYR_DB1_OPTIONS_XRAM : TYR_DB0_OPTIONS_XRAM;
+    reu_read(out, base + (uint32_t)id * sizeof(*out), sizeof(*out));
+}
+
+void tyr_get_mission(uint8_t episode, uint8_t mission_idx, tyr_mission_t *out)
+{
+    if (episode < 1u || episode > 4u || mission_idx >= TYR_MISSIONS_PER_EP)
+    {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    uint32_t idx = ((uint32_t)(episode - 1u) * TYR_MISSIONS_PER_EP) + mission_idx;
+    reu_read(out, TYR_MISSIONS_XRAM + idx * sizeof(*out), sizeof(*out));
+}
+
+void tyr_get_cube(uint8_t episode, uint8_t cube_id_1based, tyr_cube_t *out)
+{
+    if (episode < 1u || episode > 4u || cube_id_1based < 1u || cube_id_1based > TYR_CUBES_PER_EP)
+    {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    uint32_t idx = ((uint32_t)(episode - 1u) * TYR_CUBES_PER_EP) + (uint32_t)(cube_id_1based - 1u);
+    reu_read(out, TYR_CUBES_XRAM + idx * sizeof(*out), sizeof(*out));
+}
+
+#define TYR_SAVE_XRAM_FALLBACK 0xFE0000UL
+
+void tyr_save_init(void)
+{
+    memset(&g_save, 0, sizeof(g_save));
+    if (uci_load_file("TYRIAN.SAV", &g_save, sizeof(g_save)) && g_save.magic == TYR_SAVE_MAGIC)
+        return;
+    reu_read(&g_save, TYR_SAVE_XRAM_FALLBACK, sizeof(g_save));
+    if (g_save.magic == TYR_SAVE_MAGIC)
+        return;
+
+    /* Fresh default config & high scores */
+    memset(&g_save, 0, sizeof(g_save));
+    g_save.magic        = TYR_SAVE_MAGIC;
+    g_save.music_on     = 1u;
+    g_save.sfx_on       = 1u;
+    g_save.dual_sid     = 0u;
+    g_save.detail_level = 2u;
+    g_save.high_scores[0] = 50000UL;
+    g_save.high_scores[1] = 40000UL;
+    g_save.high_scores[2] = 30000UL;
+    g_save.high_scores[3] = 20000UL;
+}
+
+bool tyr_save_commit(void)
+{
+    reu_write(TYR_SAVE_XRAM_FALLBACK, &g_save, sizeof(g_save));
+    return uci_save_file("TYRIAN.SAV", &g_save, sizeof(g_save));
+}
+
+void tyr_apply_player_loadout(tyr_player_t *p)
+{
+    tyr_ship_t   ship;
+    tyr_shield_t shld;
+    tyr_power_t  pwr;
+    tyr_get_ship(p->ship_id ? p->ship_id : 1u, &ship);
+    tyr_get_shield(p->shield_id ? p->shield_id : 1u, &shld);
+    tyr_get_power(p->power_id ? p->power_id : 1u, &pwr);
+
+    p->ship_gr     = ship.shipgraphic;
+    p->armor_max   = (ship.dmg > 0u) ? ship.dmg : 10u;
+    p->armor       = p->armor_max;
+    p->shield_max  = (uint8_t)(shld.mpwr * 2u);
+    if (p->shield_max > 28u) p->shield_max = 28u;
+    if (p->shield_max < 8u)  p->shield_max = 8u;
+    p->shield      = p->shield_max;
+    p->power_max   = (uint8_t)(40u + pwr.power * 8u);
+    if (p->power_max > 90u) p->power_max = 90u;
+    p->power_level = p->power_max;
+    p->power_speed = (pwr.speed > 0) ? (uint8_t)pwr.speed : 2u;
+}
+
+void tyr_save_to_slot(uint8_t slot)
+{
+    if (slot >= TYR_SAVE_SLOTS)
+        return;
+    tyr_save_slot_t *s = &g_save.slots[slot];
+    const tyr_player_t *p = &g_player[0];
+    s->used        = 1u;
+    s->episode     = g_state.episode;
+    s->mission_idx = g_state.mission_idx;
+    s->difficulty  = g_state.difficulty;
+    s->ship_id     = p->ship_id;
+    s->front_port  = p->front_port;
+    s->front_power = p->front_power;
+    s->rear_port   = p->rear_port;
+    s->rear_power  = p->rear_power;
+    s->shield_id   = p->shield_id;
+    s->power_id    = p->power_id;
+    s->opt_left    = p->opt_left;
+    s->opt_right   = p->opt_right;
+    s->cash        = p->cash;
+    s->score       = p->score;
+
+    tyr_mission_t m;
+    tyr_get_mission(g_state.episode, g_state.mission_idx, &m);
+    memcpy(s->label, m.name, 15u);
+    s->label[15] = '\0';
+    (void)tyr_save_commit();
+}
+
+bool tyr_load_from_slot(uint8_t slot)
+{
+    if (slot >= TYR_SAVE_SLOTS || !g_save.slots[slot].used)
+        return false;
+    const tyr_save_slot_t *s = &g_save.slots[slot];
+    tyr_player_t *p = &g_player[0];
+    memset(p, 0, sizeof(*p));
+
+    g_state.episode     = s->episode;
+    g_state.mission_idx = s->mission_idx;
+    g_state.difficulty  = s->difficulty;
+    g_state.game_mode   = GMODE_STORY;
+    g_state.two_player  = 0u;
+
+    p->ship_id     = s->ship_id;
+    p->front_port  = s->front_port;
+    p->front_power = s->front_power;
+    p->rear_port   = s->rear_port;
+    p->rear_power  = s->rear_power;
+    p->shield_id   = s->shield_id;
+    p->power_id    = s->power_id;
+    p->opt_left    = s->opt_left;
+    p->opt_right   = s->opt_right;
+    p->cash        = s->cash;
+    p->score       = s->score;
+    p->is_alive    = 1u;
+    tyr_apply_player_loadout(p);
+    return true;
 }
 
 void tyr_get_enemy_def(uint16_t id, tyr_enemy_def_t *out)

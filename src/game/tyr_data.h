@@ -15,6 +15,7 @@
 /* Resident shared game state & entity pools */
 extern tyr_game_state_t g_state;
 extern tyr_player_t     g_player[2];
+extern tyr_save_file_t  g_save;
 extern tyr_enemy_t      g_enemies[TYR_MAX_ENEMIES];
 extern uint8_t          g_enemy_avail[TYR_MAX_ENEMIES];
 extern tyr_pshot_t      g_pshots[TYR_MAX_PSHOTS];
@@ -37,8 +38,20 @@ void     tyr_get_weapon_port(uint8_t id, tyr_weapon_port_t *out);
 void     tyr_get_ship(uint8_t id, tyr_ship_t *out);
 void     tyr_get_shield(uint8_t id, tyr_shield_t *out);
 void     tyr_get_power(uint8_t id, tyr_power_t *out);
+void     tyr_get_option(uint8_t id, tyr_option_t *out);
 void     tyr_get_enemy_def(uint16_t id, tyr_enemy_def_t *out);
 uint16_t tyr_get_enemy_graphic(uint16_t enemy_type, uint8_t cycle_1based);
+
+/* Episode mission & Data Cube accessors */
+void     tyr_get_mission(uint8_t episode, uint8_t mission_idx, tyr_mission_t *out);
+void     tyr_get_cube(uint8_t episode, uint8_t cube_id_1based, tyr_cube_t *out);
+
+/* Save / Load persistence (UCI TYRIAN.SAV + XRAM fallback) */
+void     tyr_save_init(void);
+bool     tyr_save_commit(void);
+void     tyr_save_to_slot(uint8_t slot);
+bool     tyr_load_from_slot(uint8_t slot);
+void     tyr_apply_player_loadout(tyr_player_t *p);
 
 /* Sliding event window (fetches 32 events at a time from XRAM) */
 void     tyr_event_win_reset(void);

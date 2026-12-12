@@ -4,8 +4,10 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * Resident entry point: hardware checks, UCI REU auto-loader, IRQ setup,
- * and Episode 1 Mission 1 ("TYRIAN") launcher via OVL_LOADER + OVL_PLAY.
+ * Resident entry point and top-level overlay state machine:
+ *   APP_MENU -> OVL_MENU   (Title, Mode/Episode/Difficulty, Load, Scores, Options)
+ *   APP_SHOP -> OVL_SHOP   (Ship Upgrade Shop, Data Cubes, Save Game)
+ *   APP_PLAY -> OVL_LOADER + OVL_PLAY (Full 4-Episode Mission Gameplay)
  */
 #include "game/tyr_data.h"
 #include "hal/c64_io.h"
@@ -13,10 +15,12 @@
 #include "hal/vicx.h"
 
 #include <stdint.h>
+#include <string.h>
 
 static const char REU_SIG[17] = "OPENTYRIAN-VX01!";
 
-extern uint8_t ovl_menu_boot_test(void);
+extern uint8_t ovl_menu_run(void);
+extern uint8_t ovl_shop_run(void);
 extern bool    ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player);
 extern uint8_t ovl_play_mission(void);
 
@@ -30,6 +34,26 @@ static void halt_msg(const char *line1, const char *line2)
     for (;;)
         ;
 }
+
+#if defined(TYR_BOOT_SHOP) || defined(TYR_BOOT_PLAY)
+static void init_quick_start(void)
+{
+    memset(&g_player[0], 0, sizeof(g_player[0]));
+    g_state.episode     = 1u;
+    g_state.mission_idx = 0u;
+    g_state.difficulty  = 2u;
+    g_state.game_mode   = GMODE_STORY;
+    g_state.two_player  = 0u;
+    g_player[0].ship_id     = 1u;
+    g_player[0].shield_id   = 1u;
+    g_player[0].power_id    = 1u;
+    g_player[0].front_port  = 1u;
+    g_player[0].front_power = 1u;
+    g_player[0].cash        = 10000UL;
+    g_player[0].is_alive    = 1u;
+    tyr_apply_player_loadout(&g_player[0]);
+}
+#endif
 
 int main(void)
 {
@@ -57,21 +81,83 @@ int main(void)
 
     sys_init();
     tyr_srand(0x1995u);
+    tyr_save_init();
 
-    /* Phase 3: Load Episode 1, Mission 1 ("TYRIAN", lvlFileNum = 5) via OVL_LOADER */
-    bool first = true;
+#if defined(TYR_BOOT_SHOP)
+    init_quick_start();
+    app_state_t state = APP_SHOP;
+#elif defined(TYR_BOOT_PLAY)
+    init_quick_start();
+    app_state_t state = APP_PLAY;
+#else
+    app_state_t state = APP_MENU;
+#endif
+
     for (;;)
     {
-        if (!ovl_load(OVL_ID_LOADER))
-            halt_msg("OVL_LOADER LOAD FAILED", "CHECK OPENTYRIAN.REU");
+        if (state == APP_MENU)
+        {
+            if (!ovl_load(OVL_ID_MENU))
+                halt_msg("OVL_MENU LOAD FAILED", "CHECK OPENTYRIAN.REU");
+            state = (app_state_t)ovl_menu_run();
+        }
+        else if (state == APP_SHOP)
+        {
+            if (!ovl_load(OVL_ID_SHOP))
+                halt_msg("OVL_SHOP LOAD FAILED", "CHECK OPENTYRIAN.REU");
+            state = (app_state_t)ovl_shop_run();
+        }
+        else if (state == APP_PLAY)
+        {
+            tyr_mission_t m;
+            tyr_get_mission(g_state.episode, g_state.mission_idx, &m);
+            if (!m.valid)
+            {
+                g_state.mission_idx = 0u;
+                tyr_get_mission(g_state.episode, 0u, &m);
+            }
 
-        if (!ovl_loader_load_level(1u, 5u, first))
-            halt_msg("LEVEL LOAD FAILED", "CHECK TYRIAN1.LVL DATA");
-        first = false;
+            if (!ovl_load(OVL_ID_LOADER))
+                halt_msg("OVL_LOADER LOAD FAILED", "CHECK OPENTYRIAN.REU");
+            if (!ovl_loader_load_level(g_state.episode, m.lvl_file_num, false))
+                halt_msg("LEVEL LOAD FAILED", "CHECK LEVEL DATA");
 
-        if (!ovl_load(OVL_ID_PLAY))
-            halt_msg("OVL_PLAY LOAD FAILED", "CHECK OPENTYRIAN.REU");
+            if (!ovl_load(OVL_ID_PLAY))
+                halt_msg("OVL_PLAY LOAD FAILED", "CHECK OPENTYRIAN.REU");
+            uint8_t cleared = ovl_play_mission();
 
-        (void)ovl_play_mission();
+            /* Record high score */
+            uint8_t epi = (uint8_t)((g_state.episode - 1u) & 3u);
+            if (g_player[0].score > g_save.high_scores[epi])
+            {
+                g_save.high_scores[epi] = g_player[0].score;
+                (void)tyr_save_commit();
+            }
+
+            if (cleared)
+            {
+                g_state.mission_idx++;
+                tyr_mission_t next_m;
+                tyr_get_mission(g_state.episode, g_state.mission_idx, &next_m);
+                if (!next_m.valid)
+                {
+                    /* Episode completed! Return to Title Menu */
+                    state = APP_MENU;
+                }
+                else
+                {
+                    state = (g_state.game_mode == GMODE_STORY) ? APP_SHOP : APP_PLAY;
+                }
+            }
+            else
+            {
+                state = (g_state.game_mode == GMODE_STORY) ? APP_SHOP : APP_MENU;
+            }
+        }
+        else
+        {
+            /* APP_JUKEBOX / APP_DESTRUCT wired in Phases 5 & 6 */
+            state = APP_MENU;
+        }
     }
 }

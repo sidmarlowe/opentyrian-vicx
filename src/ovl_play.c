@@ -1084,6 +1084,8 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
 
         uint8_t joy = joy_read(2u);
         key_poll();
+        if (key_runstop())
+            return 0u; /* Return to menu/shop */
         bool k_fire = key_space() || key_return();
         if (joy != 0u || k_fire)
             player_took_control = true;
@@ -1138,7 +1140,7 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         if (p->invuln > 0u)
             p->invuln--;
 
-        /* Fire weapons */
+        /* Fire weapons (Player 1 + optional Player 2 on Joystick Port 1) */
         if (firing)
         {
             fire_weapon_port(p, p->front_port, p->front_power, 0u,
@@ -1146,6 +1148,32 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
             if (p->rear_port)
                 fire_weapon_port(p, p->rear_port, p->rear_power, p->rear_mode,
                                  &p->rear_repeat, &p->rear_multipos);
+        }
+
+        if (g_state.two_player && g_player[1].is_alive)
+        {
+            tyr_player_t *p2 = &g_player[1];
+            uint8_t j2 = joy_read(1u);
+            int8_t dx2 = 0, dy2 = 0;
+            if (j2 & JOY_LEFT)  dx2 = -4;
+            if (j2 & JOY_RIGHT) dx2 =  4;
+            if (j2 & JOY_UP)    dy2 = -4;
+            if (j2 & JOY_DOWN)  dy2 =  4;
+            p2->x += dx2; p2->y += dy2;
+            if (p2->x < 4) p2->x = 4;
+            if (p2->x > 236) p2->x = 236;
+            if (p2->y < 8) p2->y = 8;
+            if (p2->y > 152) p2->y = 152;
+            p2->x_vel = dx2;
+            if (p2->power_level < p2->power_max)
+            {
+                p2->power_level = (uint8_t)(p2->power_level + p2->power_speed);
+                if (p2->power_level > p2->power_max) p2->power_level = p2->power_max;
+            }
+            if (p2->invuln > 0u) p2->invuln--;
+            if (j2 & JOY_FIRE)
+                fire_weapon_port(p2, p2->front_port, p2->front_power, 0u,
+                                 &p2->front_repeat, &p2->front_multipos);
         }
 
         /* 3. Advance 3-layer scroll & cur_loc */
@@ -1222,18 +1250,22 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         update_and_draw_pshots();
         update_and_draw_eshots();
 
-        /* Player ship (authentic USP Talon banking animation from spriteSheet9) */
-        if (p->is_alive && ((p->invuln & 2u) == 0u))
+        /* Player 1 (+ optional Player 2) ships */
+        for (uint8_t pi = 0; pi < (g_state.two_player ? 2u : 1u); ++pi)
         {
-            int16_t bank_ofs = (p->x_vel < -1) ? -2 : ((p->x_vel > 1) ? 2 : 0);
-            uint16_t sgr = (uint16_t)((int16_t)p->ship_gr + bank_ofs);
-            blit_sprite2x2(
-                p->x, p->y,
-                asset_get_spr2_addr(&g_state.bank_ships, sgr),
-                asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 1u)),
-                asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 19u)),
-                asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 20u))
-            );
+            tyr_player_t *pl = &g_player[pi];
+            if (pl->is_alive && ((pl->invuln & 2u) == 0u))
+            {
+                int16_t bank_ofs = (pl->x_vel < -1) ? -2 : ((pl->x_vel > 1) ? 2 : 0);
+                uint16_t sgr = (uint16_t)((int16_t)pl->ship_gr + bank_ofs);
+                blit_sprite2x2(
+                    pl->x, pl->y,
+                    asset_get_spr2_addr(&g_state.bank_ships, sgr),
+                    asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 1u)),
+                    asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 19u)),
+                    asset_get_spr2_addr(&g_state.bank_ships, (uint16_t)(sgr + 20u))
+                );
+            }
         }
 
         /* Explosions */

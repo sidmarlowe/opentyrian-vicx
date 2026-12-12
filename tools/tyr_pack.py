@@ -46,6 +46,179 @@ SHAPE_FILE_CHARS = [
 
 MAX_EPISODES = 4
 MAX_LEVELS_PER_EP = 24
+MAX_MISSIONS_PER_EP = 16
+MAX_CUBES_PER_EP = 32
+CUBE_RECORD_SIZE = 384
+
+TYR_CRYPT_KEY = (204, 129, 63, 255, 71, 19, 25, 62, 1, 99)
+
+
+def decrypt_tyrian_lines(raw: bytes):
+    """Decrypt Pascal length-prefixed XOR-chained text files (levels*.dat, cubetxt*.dat)."""
+    p = 0
+    n = len(raw)
+    lines = []
+    while p < n:
+        ln = raw[p]
+        p += 1
+        buf = bytearray(raw[p:p + ln])
+        p += ln
+        for i in range(len(buf) - 1, -1, -1):
+            buf[i] ^= TYR_CRYPT_KEY[i % 10]
+            if i > 0:
+                buf[i] ^= buf[i - 1]
+        lines.append(buf.decode("latin1"))
+    return lines
+
+
+def recolor_font_glyph(pix: bytes, style: int) -> bytes:
+    """Pre-bake Tyrian hue/value recolored font glyph for direct 2D DMA blitting.
+    Matches OpenTyrian's hue 15 (-3 normal, +4 glowing highlight) across all palettes.
+    style 0: normal menu text (hue 15, brightness -3)
+    style 1: highlighted/selected text (hue 15, brightness +4)
+    style 2: dark drop shadow (index 0x01)
+    """
+    out = bytearray(len(pix))
+    for i, b in enumerate(pix):
+        if b == 0:
+            out[i] = 0
+        elif style == 2:
+            out[i] = 0x01
+        elif style == 1:
+            v = min(15, (b & 0x0F) + 4)
+            out[i] = 0xF0 | max(8, v)
+        else:
+            v = max(2, (b & 0x0F) - 3)
+            out[i] = 0xF0 | v
+    return bytes(out)
+
+
+def parse_episode_missions(data_dir: Path, ep: int, level_count: int):
+    """Parse decrypted levels<ep>.dat into up to 16 sequential/branching missions
+    with shop inventories and data cube IDs."""
+    lines = decrypt_tyrian_lines(find_ci(data_dir, f"levels{ep}.dat").read_bytes())
+
+    missions = []
+    cur_cubes = []
+    shop = {
+        "Ship": [1],
+        "WeapF": [1, 2, 15],
+        "WeapR": [0, 11],
+        "Power": [1, 2, 3],
+        "Shield": [1, 2, 3],
+        "Opt1": [0],
+    }
+    in_shop = False
+    seen_lvls = set()
+
+    def parse_ints(parts):
+        out = []
+        for tok in parts:
+            try:
+                out.append(int(tok))
+            except ValueError:
+                pass
+        return out
+
+    for line in lines:
+        s = line.strip()
+        if s.startswith("]?["):
+            nums = parse_ints(s[3:].split())
+            if len(nums) >= 2:
+                cur_cubes = nums[1:5]
+        elif s.startswith("]I["):
+            in_shop = True
+        elif in_shop and (s == "" or s.startswith("]") or s.startswith("*")):
+            in_shop = False
+        elif in_shop:
+            parts = s.split()
+            if parts and parts[0] in shop:
+                vals = parse_ints(parts[1:])
+                if vals:
+                    shop[parts[0]] = vals
+
+        if line.startswith("]L[") and len(line) >= 26:
+            name = line[13:22].strip()
+            try:
+                song_id = int(line[22:24].strip())
+            except ValueError:
+                song_id = 1
+            lvl_str = line[25:27].strip().rstrip("$")
+            try:
+                lvl_num = int(lvl_str)
+            except ValueError:
+                continue
+            if lvl_num < 1 or lvl_num > level_count:
+                continue
+            # Deduplicate Story vs Arcade duplicate ]L[ lines in the same section
+            key = (name, lvl_num)
+            if key in seen_lvls:
+                continue
+            seen_lvls.add(key)
+
+            def pad(arr, n):
+                vals = [v & 0xFF for v in arr[:n]]
+                return vals + [0] * (n - len(vals))
+
+            missions.append({
+                "name": name[:23],
+                "lvl_file_num": lvl_num,
+                "song_id": max(0, song_id - 1) & 0xFF,
+                "cubes": pad(cur_cubes, 4),
+                "cube_count": min(len(cur_cubes), 4),
+                "ships": pad(shop["Ship"], 4),
+                "front": pad(shop["WeapF"], 8),
+                "rear": pad(shop["WeapR"], 6),
+                "shield": pad(shop["Shield"], 4),
+                "power": pad(shop["Power"], 4),
+                "opt": pad(shop["Opt1"], 6),
+            })
+            if len(missions) >= MAX_MISSIONS_PER_EP:
+                break
+
+    return missions
+
+
+def parse_episode_cubes(data_dir: Path, ep: int):
+    """Parse decrypted cubetxt<ep>.dat into up to 32 Data Cube records (384 B each)."""
+    lines = decrypt_tyrian_lines(find_ci(data_dir, f"cubetxt{ep}.dat").read_bytes())
+    cubes = {}
+    cur_id = None
+    cur_face = 0
+    cur_lines = []
+
+    def flush():
+        if cur_id is not None and 1 <= cur_id <= MAX_CUBES_PER_EP:
+            title = (cur_lines[0] if len(cur_lines) > 0 else "DATA CUBE").replace("~", "")[:31]
+            body_raw = "\n".join(l.replace("~", "").strip() for l in cur_lines[2:] if l.strip())
+            cubes[cur_id] = (cur_face, title, body_raw[:350])
+
+    for line in lines:
+        if line.startswith("*") and len(line) >= 3 and line[1:3].isdigit():
+            flush()
+            cur_id = int(line[1:3])
+            parts = line[3:].strip().split()
+            cur_face = int(parts[0]) if parts and parts[0].isdigit() else 0
+            cur_lines = []
+        elif cur_id is not None:
+            cur_lines.append(line)
+    flush()
+
+    blob = bytearray()
+    for cid in range(1, MAX_CUBES_PER_EP + 1):
+        if cid in cubes:
+            face, title, body = cubes[cid]
+            tb = title.encode("ascii", "replace")[:31]
+            tb = tb + bytes(32 - len(tb))
+            bb = body.encode("ascii", "replace")[:350]
+            bb = bb + bytes(351 - len(bb))
+            blob.append(face & 0xFF)
+            blob.extend(tb)
+            blob.extend(bb)
+        else:
+            blob.extend(bytes(CUBE_RECORD_SIZE))
+    assert len(blob) == MAX_CUBES_PER_EP * CUBE_RECORD_SIZE
+    return bytes(blob), len(cubes)
 
 
 def find_ci(directory: Path, name: str) -> Path:
@@ -536,6 +709,25 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
     spr1_dir_xram = alloc(bytes(spr1_dir_blob))
     cursor = align256(cursor)
 
+    # 4b. Pre-baked colored font banks (3 fonts x 3 styles x 128 glyphs) for fast DMA text
+    font_dir_blob = bytearray()
+    font_glyph_count = 0
+    for f_idx in range(3):
+        entries = tables[f_idx] if f_idx < len(tables) else []
+        for style in range(3):
+            for g_idx in range(128):
+                if g_idx < len(entries) and entries[g_idx] is not None:
+                    w, h, pix = entries[g_idx]
+                    colored = recolor_font_glyph(pix, style)
+                    addr = alloc(colored)
+                    font_dir_blob.extend(struct.pack("<IHH", addr, w, h))
+                    font_glyph_count += 1
+                else:
+                    font_dir_blob.extend(struct.pack("<IHH", 0, 0, 0))
+    cursor = align256(cursor)
+    font_dir_xram = alloc(bytes(font_dir_blob))
+    cursor = align256(cursor)
+
     # 5. Main Sprite2 sheets (8..12 -> banks 0..4) + newsh*.shp (banks 5..38) + directory
     spr2_count = 0
     spr2_banks = []
@@ -623,6 +815,46 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         else:
             shape_file_map.append(0xFF)
 
+    # 6d. Decrypted Episode Mission Tables (levels1..4.dat) & Data Cubes (cubetxt1..4.dat)
+    missions_blob = bytearray()
+    total_missions = 0
+    for ep_idx in range(MAX_EPISODES):
+        ep_m = parse_episode_missions(data_dir, ep_idx + 1, len(episodes[ep_idx]))
+        for m_idx in range(MAX_MISSIONS_PER_EP):
+            if m_idx < len(ep_m):
+                m = ep_m[m_idx]
+                nb = m["name"].encode("ascii", "replace")[:23]
+                nb = nb + bytes(24 - len(nb))
+                rec = bytearray()
+                rec.extend(nb)                        # 24 B name
+                rec.append(m["lvl_file_num"])         # +24
+                rec.append(m["song_id"])              # +25
+                rec.extend(m["cubes"])                # +26..29
+                rec.append(m["cube_count"])           # +30
+                rec.extend(m["ships"])                # +31..34
+                rec.extend(m["front"])                # +35..42
+                rec.extend(m["rear"])                 # +43..48
+                rec.extend(m["shield"])               # +49..52
+                rec.extend(m["power"])                # +53..56
+                rec.extend(m["opt"])                  # +57..62
+                rec.append(1)                         # +63 valid
+                assert len(rec) == 64
+                missions_blob.extend(rec)
+                total_missions += 1
+            else:
+                missions_blob.extend(bytes(64))
+    missions_xram = alloc(bytes(missions_blob))
+    cursor = align256(cursor)
+
+    cubes_blob = bytearray()
+    total_cubes = 0
+    for ep_idx in range(MAX_EPISODES):
+        cb, cnt = parse_episode_cubes(data_dir, ep_idx + 1)
+        cubes_blob.extend(cb)
+        total_cubes += cnt
+    cubes_xram = alloc(bytes(cubes_blob))
+    cursor = align256(cursor)
+
     # 7. Structured raw text/script/demo files
     raw_files = [
         "tyrian.hdt", "tyrian.cdt",
@@ -653,8 +885,13 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         "",
         f"#define TYR_BG_DIR_XRAM       0x{bg_dir_xram:06X}UL",
         f"#define TYR_SPR1_DIR_XRAM     0x{spr1_dir_xram:06X}UL",
+        f"#define TYR_FONT_DIR_XRAM     0x{font_dir_xram:06X}UL",
         f"#define TYR_SPR2_DIR_XRAM     0x{spr2_dir_xram:06X}UL",
         f"#define TYR_SPR2_BANK_COUNT   {len(spr2_banks)}u",
+        f"#define TYR_MISSIONS_XRAM     0x{missions_xram:06X}UL",
+        f"#define TYR_MISSIONS_PER_EP   {MAX_MISSIONS_PER_EP}u",
+        f"#define TYR_CUBES_XRAM        0x{cubes_xram:06X}UL",
+        f"#define TYR_CUBES_PER_EP      {MAX_CUBES_PER_EP}u",
         "",
         "/* Sprite2 bank IDs: 0..4 = tyrian.shp sheets 8..12, 5..38 = newsh* */",
         "#define TYR_BANK_SHOTS1       0u  /* spriteSheet8 */",
@@ -710,8 +947,9 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
 
     print(
         f"  tyr_pack: {len(pals)} palettes, {len(pics)} pics, HUD (242 tiles), {total_bg_tiles} bg tiles, "
-        f"{spr1_count} spr1, {spr2_count} spr2 ({len(spr2_banks)} banks), {total_levels} levels, "
-        f"2 item DBs -> {(cursor - XRAM_ASSETS_BASE) / (1024 * 1024):.2f} MB XRAM (ends at ${cursor:06X})"
+        f"{spr1_count} spr1, {font_glyph_count} font glyphs, {spr2_count} spr2 ({len(spr2_banks)} banks), "
+        f"{total_levels} levels, {total_missions} missions, {total_cubes} cubes, 2 item DBs -> "
+        f"{(cursor - XRAM_ASSETS_BASE) / (1024 * 1024):.2f} MB XRAM (ends at ${cursor:06X})"
     )
 
     if write_previews:

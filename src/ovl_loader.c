@@ -42,6 +42,8 @@ SEC_OVL_LOADER static void init_default_player(tyr_player_t *p, uint8_t ship_id,
     p->is_alive     = 1u;
     p->ship_id      = ship_id;
     p->ship_gr      = ship.shipgraphic;
+    p->shield_id    = 1u;
+    p->power_id     = 1u;
     p->front_port   = front_port;
     p->front_power  = 1u;
     p->rear_port    = rear_port;
@@ -139,10 +141,21 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
     }
     else
     {
-        g_player[0].x = 120;
+        tyr_apply_player_loadout(&g_player[0]);
+        g_player[0].x = g_state.two_player ? 88 : 120;
         g_player[0].y = 140;
-        g_player[0].shield = g_player[0].shield_max;
         g_player[0].is_alive = 1u;
+        if (g_state.two_player)
+        {
+            tyr_apply_player_loadout(&g_player[1]);
+            g_player[1].x = 152;
+            g_player[1].y = 140;
+            g_player[1].is_alive = 1u;
+        }
+        else
+        {
+            g_player[1].is_alive = 0u;
+        }
     }
 
     /* Configure Gameplay VRAM mode (double-buffered 264x184 + Layer 1 TILE8 HUD) */

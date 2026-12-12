@@ -117,6 +117,7 @@ def build_code(mos_bin: Path):
         SRC / "game" / "tyr_data.c",
         SRC / "main.c",
         SRC / "ovl_menu.c",
+        SRC / "ovl_shop.c",
         SRC / "ovl_loader.c",
         SRC / "ovl_play.c",
     ]
@@ -124,22 +125,45 @@ def build_code(mos_bin: Path):
     prg = BUILD / "opentyrian.prg"
     elf = BUILD / "opentyrian.prg.elf"
     mapfile = BUILD / "opentyrian.map"
+    obj_dir = BUILD / "obj"
+    obj_dir.mkdir(exist_ok=True)
 
-    cflags = [
-        "-Os",
+    common_flags = [
+        "-Oz",
         "-std=c99",
         "-Wall",
         "-Wextra",
+        "-ffunction-sections",
+        "-fdata-sections",
         f"-I{SRC}",
         f"-I{BUILD}",
+    ]
+    if os.environ.get("TYR_SLOW"):
+        common_flags.append("-DTYR_SLOW=1")
+    extra_defs = os.environ.get("TYR_DEFS", "").split()
+    for d in extra_defs:
+        common_flags.append(f"-D{d}")
+
+    objs = []
+    for src in sources:
+        obj_name = f"{src.stem}_asm.o" if src.suffix == ".S" else f"{src.stem}.o"
+        obj = obj_dir / obj_name
+        # Compile with -fno-lto for overlay objects so their .rodata stays cleanly in-object
+        flags = list(common_flags)
+        if src.stem.startswith("ovl_"):
+            flags.append("-fno-lto")
+        run([clang, *flags, "-c", src, "-o", obj])
+        objs.append(obj)
+
+    run([
+        clang,
+        "-Oz",
+        "-Wl,--gc-sections",
         f"-T{SRC / 'ld' / 'opentyrian.ld'}",
         f"-Wl,-Map={mapfile}",
         "-o", prg,
-    ]
-    if os.environ.get("TYR_SLOW"):
-        cflags.append("-DTYR_SLOW=1")
-
-    run([clang, *cflags, *sources])
+        *objs,
+    ])
 
     if not elf.exists():
         raise SystemExit(f"expected ELF output at {elf}")
@@ -151,8 +175,8 @@ def build_code(mos_bin: Path):
         out_bin = BUILD / f"{name}.bin"
         run([objcopy, "-O", "binary", f"--only-section={sec}", elf, out_bin])
         ovl_bins.append((name, out_bin.read_bytes()))
-        if len(ovl_bins[-1][1]) > 0x6000:
-            raise SystemExit(f"overlay {name} exceeds 24 KB ({len(ovl_bins[-1][1])} bytes)")
+        if len(ovl_bins[-1][1]) > 0x5000:
+            raise SystemExit(f"overlay {name} exceeds 20 KB ({len(ovl_bins[-1][1])} bytes)")
 
     return prg, ovl_bins
 

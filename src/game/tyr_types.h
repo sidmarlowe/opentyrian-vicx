@@ -169,6 +169,79 @@ typedef struct __attribute__((packed)) {
 } tyr_level_dir_entry_t;
 _Static_assert(sizeof(tyr_level_dir_entry_t) == 36, "tyr_level_dir_entry_t size mismatch");
 
+typedef struct __attribute__((packed)) {
+    char     name[24];
+    uint8_t  lvl_file_num;
+    uint8_t  song_id;
+    uint8_t  cubes[4];
+    uint8_t  cube_count;
+    uint8_t  ships[4];
+    uint8_t  front[8];
+    uint8_t  rear[6];
+    uint8_t  shield[4];
+    uint8_t  power[4];
+    uint8_t  opt[6];
+    uint8_t  valid;
+} tyr_mission_t;
+_Static_assert(sizeof(tyr_mission_t) == 64, "tyr_mission_t size mismatch");
+
+typedef struct __attribute__((packed)) {
+    uint8_t  face_id;
+    char     title[32];
+    char     body[351];
+} tyr_cube_t;
+_Static_assert(sizeof(tyr_cube_t) == 384, "tyr_cube_t size mismatch");
+
+/* Persistent save slot + high scores + user options (saved to TYRIAN.SAV via UCI) */
+#define TYR_SAVE_SLOTS      6u
+#define TYR_SAVE_MAGIC      0x54595231UL /* "TYR1" */
+
+typedef struct __attribute__((packed)) {
+    uint8_t  used;
+    uint8_t  episode;
+    uint8_t  mission_idx;
+    uint8_t  difficulty;
+    uint8_t  ship_id;
+    uint8_t  front_port;
+    uint8_t  front_power;
+    uint8_t  rear_port;
+    uint8_t  rear_power;
+    uint8_t  shield_id;
+    uint8_t  power_id;
+    uint8_t  opt_left;
+    uint8_t  opt_right;
+    uint8_t  reserved;
+    uint32_t cash;
+    uint32_t score;
+    char     label[16];
+} tyr_save_slot_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t magic;
+    uint8_t  music_on;
+    uint8_t  sfx_on;
+    uint8_t  dual_sid;
+    uint8_t  detail_level;
+    uint32_t high_scores[4]; /* per episode */
+    tyr_save_slot_t slots[TYR_SAVE_SLOTS];
+} tyr_save_file_t;
+
+/* Top-level flow actions returned by OVL_MENU / OVL_SHOP / OVL_PLAY */
+typedef enum {
+    APP_MENU      = 0,
+    APP_SHOP      = 1,
+    APP_PLAY      = 2,
+    APP_DESTRUCT  = 3,
+    APP_JUKEBOX   = 4
+} app_state_t;
+
+typedef enum {
+    GMODE_STORY       = 0,
+    GMODE_ARCADE_1P   = 1,
+    GMODE_ARCADE_2P   = 2,
+    GMODE_SUPER_ARC   = 3
+} game_mode_t;
+
 /* --- Compacted C64 Runtime Entity Structs --- */
 
 #define TYR_MAX_ENEMIES     100u
@@ -277,6 +350,10 @@ typedef struct {
     uint8_t  is_alive;
     uint8_t  ship_id;
     uint16_t ship_gr;
+    uint8_t  shield_id;
+    uint8_t  power_id;
+    uint8_t  opt_left;
+    uint8_t  opt_right;
     uint8_t  front_port;
     uint8_t  front_power;   /* 1..11 */
     uint8_t  rear_port;
@@ -295,9 +372,11 @@ typedef struct {
 
 typedef struct {
     uint8_t  episode;       /* 1..4 */
+    uint8_t  mission_idx;   /* 0..15 index into episode mission table */
     uint8_t  level_num;     /* 1-based lvlFileNum */
     uint8_t  difficulty;    /* 1..5 */
     uint8_t  two_player;
+    uint8_t  game_mode;     /* game_mode_t */
 
     tyr_level_dir_entry_t lvl;
 

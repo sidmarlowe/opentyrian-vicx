@@ -1,33 +1,361 @@
 /*
  * OpenTyrian for C64 Ultimate / VIC-X
+ * Copyright (C) The OpenTyrian Development Team
  * Copyright (C) 2026 [Author]
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * OVL_MENU ($4000-$9FFF): Displays Tyrian 2.1 title screen (pic #4) from
- * 16 MB XRAM onto VIC-X Layer 0 (320x200 BITMAP8, 256-color palette).
+ * OVL_MENU ($014000 -> runtime $4000): Authentic Title Screen, New Game
+ * (Story / Arcade 1P / Arcade 2P / Super Arcade), Episode 1-4 select,
+ * Difficulty select, Load Game, High Scores, and Options.
  */
+#include "game/tyr_data.h"
+#include "hal/c64_io.h"
 #include "hal/overlay.h"
 #include "hal/vicx.h"
+#include "hal/vicx_blit.h"
 #include "tyr_assets.h"
 
-SEC_OVL_MENU_ENTRY uint8_t ovl_menu_boot_test(void)
+#include <string.h>
+
+SEC_OVL_MENU static uint8_t run_list_menu(const char *header,
+                                          const char *const *items,
+                                          uint8_t count,
+                                          uint8_t start_sel)
 {
-    /* Load Tyrian 2.1 title palette (256 x RGB0 = 1024 B) from XRAM */
-    vicx_load_palette_xram(TYR_PAL_BASE_XRAM + ((uint32_t)TYR_PIC_04_PAL * 1024UL));
+    uint8_t sel = (start_sel < count) ? start_sel : 0u;
+    bool dirty = true;
 
-    /* Copy full 320x200 (64,000 B) Tyrian title backdrop from XRAM -> VRAM $00000 */
-    vicx_dma_copy_xram_to_vram(TYR_PIC_04_XRAM, 0x00000UL, 64000u);
+    vicx_menu_load_pic(2u, true, true); /* pic #2: red planet + grid */
 
-    /* Configure Layer 0 as 320x200 BITMAP8 at VRAM $00000 */
-    vicx_set_layer0_bitmap8(0x00000UL, 320u);
+    for (;;)
+    {
+        if (dirty)
+        {
+            dirty = false;
+            vicx_menu_copy_backdrop_to_screen();
+            blit_begin_frame();
+            tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, header);
+            for (uint8_t i = 0; i < count; ++i)
+            {
+                uint8_t style = (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
+                tyr_draw_text_center(160, (int16_t)(56 + i * 20), TYR_FONT_SMALL, style, true, items[i]);
+            }
+            tyr_draw_text_center(160, 184, TYR_FONT_TINY, TYR_STYLE_SILVER, true,
+                                 "UP/DOWN: SELECT   FIRE/SPACE: OK   STOP: BACK");
+            blit_end_frame_flip();
+        }
 
-    /* Layer order: VIC-II text on top (transparent bg) over Layer 0 */
-    vicx_p0_set(VICX_MIXSETUP, VICX_STEP_1);
-    VICX_P0_DATA = (uint8_t)((1u << 0) | (0u << 2) | (3u << 4) | (2u << 6));
+        sys_wait_frame();
+        uint8_t nav = ui_poll_nav();
+        if (nav & UI_UP)
+        {
+            sel = (sel == 0u) ? (uint8_t)(count - 1u) : (uint8_t)(sel - 1u);
+            dirty = true;
+        }
+        else if (nav & UI_DOWN)
+        {
+            sel = (uint8_t)((sel + 1u) % count);
+            dirty = true;
+        }
+        else if (nav & UI_OK)
+        {
+            return sel;
+        }
+        else if (nav & UI_CANCEL)
+        {
+            return 0xFFu;
+        }
+    }
+}
 
-    /* Enable Layer 0 + transparent VIC-II background */
-    VICX_CTRL = VICX_CTRL_L0 | VICX_CTRL_BGTRANS;
+SEC_OVL_MENU static void run_high_scores(void)
+{
+    static const char *const ep_names[4] = {
+        "EPISODE 1: ESCAPE",
+        "EPISODE 2: TREACHERY",
+        "EPISODE 3: MISSION SUICIDE",
+        "EPISODE 4: AN END TO FATE"
+    };
 
-    return 0x42;
+    vicx_menu_load_pic(2u, true, true);
+    vicx_menu_copy_backdrop_to_screen();
+    blit_begin_frame();
+    tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "HIGH SCORES");
+
+    for (uint8_t i = 0; i < 4u; ++i)
+    {
+        int16_t y = (int16_t)(54 + i * 28);
+        tyr_draw_text(28, y, TYR_FONT_SMALL, TYR_STYLE_SILVER, true, ep_names[i]);
+        tyr_draw_u32(230, y, TYR_FONT_SMALL, TYR_STYLE_GOLD, g_save.high_scores[i]);
+    }
+    tyr_draw_text_center(160, 182, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "PRESS FIRE OR SPACE TO RETURN");
+    blit_end_frame_flip();
+
+    for (;;)
+    {
+        sys_wait_frame();
+        uint8_t nav = ui_poll_nav();
+        if (nav & (UI_OK | UI_CANCEL))
+            return;
+    }
+}
+
+SEC_OVL_MENU static void run_options_menu(void)
+{
+    uint8_t sel = 0u;
+    bool dirty = true;
+    vicx_menu_load_pic(2u, true, true);
+
+    for (;;)
+    {
+        if (dirty)
+        {
+            dirty = false;
+            vicx_menu_copy_backdrop_to_screen();
+            blit_begin_frame();
+            tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "OPTIONS");
+
+            static const char *const labels[5] = {
+                "MUSIC", "SOUND EFFECTS", "AUDIO CHIP", "DETAIL LEVEL", "DONE"
+            };
+            static const char *const det_names[3] = { "LOW", "MEDIUM", "HIGH" };
+
+            for (uint8_t i = 0; i < 5u; ++i)
+            {
+                uint8_t st = (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
+                int16_t y = (int16_t)(56 + i * 22);
+                tyr_draw_text(44, y, TYR_FONT_SMALL, st, true, labels[i]);
+                const char *val = NULL;
+                if (i == 0u) val = g_save.music_on ? "ON" : "OFF";
+                else if (i == 1u) val = g_save.sfx_on ? "ON" : "OFF";
+                else if (i == 2u) val = g_save.dual_sid ? "DUAL SID" : "SINGLE SID";
+                else if (i == 3u) val = det_names[g_save.detail_level % 3u];
+                if (val)
+                    tyr_draw_text(200, y, TYR_FONT_SMALL, st, true, val);
+            }
+            blit_end_frame_flip();
+        }
+
+        sys_wait_frame();
+        uint8_t nav = ui_poll_nav();
+        if (nav & UI_UP)        { sel = (sel == 0u) ? 4u : (uint8_t)(sel - 1u); dirty = true; }
+        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % 5u); dirty = true; }
+        else if (nav & UI_CANCEL) break;
+        else if (nav & (UI_OK | UI_LEFT | UI_RIGHT))
+        {
+            if (sel == 0u)      g_save.music_on ^= 1u;
+            else if (sel == 1u) g_save.sfx_on ^= 1u;
+            else if (sel == 2u) g_save.dual_sid ^= 1u;
+            else if (sel == 3u) g_save.detail_level = (uint8_t)((g_save.detail_level + 1u) % 3u);
+            else if (sel == 4u && (nav & UI_OK)) break;
+            dirty = true;
+        }
+    }
+    (void)tyr_save_commit();
+}
+
+SEC_OVL_MENU static bool run_load_menu(void)
+{
+    uint8_t sel = 0u;
+    bool dirty = true;
+    vicx_menu_load_pic(2u, true, true);
+
+    for (;;)
+    {
+        if (dirty)
+        {
+            dirty = false;
+            vicx_menu_copy_backdrop_to_screen();
+            blit_begin_frame();
+            tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "LOAD GAME");
+
+            for (uint8_t i = 0; i < TYR_SAVE_SLOTS; ++i)
+            {
+                uint8_t st = (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
+                int16_t y = (int16_t)(52 + i * 20);
+                char num[4] = { '#', (char)('1' + i), ':', '\0' };
+                tyr_draw_text(24, y, TYR_FONT_SMALL, st, true, num);
+                if (g_save.slots[i].used)
+                {
+                    tyr_draw_text(58, y, TYR_FONT_SMALL, st, true, g_save.slots[i].label);
+                    tyr_draw_u32(220, y, TYR_FONT_SMALL, st, g_save.slots[i].score);
+                }
+                else
+                {
+                    tyr_draw_text(58, y, TYR_FONT_SMALL, TYR_STYLE_SILVER, true, "- EMPTY -");
+                }
+            }
+            tyr_draw_text_center(160, 182, TYR_FONT_TINY, TYR_STYLE_SILVER, true,
+                                 "FIRE/SPACE: LOAD   STOP: BACK");
+            blit_end_frame_flip();
+        }
+
+        sys_wait_frame();
+        uint8_t nav = ui_poll_nav();
+        if (nav & UI_UP)        { sel = (sel == 0u) ? (uint8_t)(TYR_SAVE_SLOTS - 1u) : (uint8_t)(sel - 1u); dirty = true; }
+        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % TYR_SAVE_SLOTS); dirty = true; }
+        else if (nav & UI_CANCEL) return false;
+        else if (nav & UI_OK)
+        {
+            if (tyr_load_from_slot(sel))
+                return true;
+        }
+    }
+}
+
+SEC_OVL_MENU static void setup_new_game(uint8_t mode, uint8_t ep, uint8_t diff)
+{
+    memset(&g_player[0], 0, sizeof(g_player[0]));
+    memset(&g_player[1], 0, sizeof(g_player[1]));
+
+    g_state.episode     = (uint8_t)(ep + 1u);
+    g_state.mission_idx = 0u;
+    g_state.difficulty  = (uint8_t)(diff + 1u);
+    g_state.game_mode   = mode;
+    g_state.two_player  = (mode == GMODE_ARCADE_2P) ? 1u : 0u;
+
+    /* Starter ship: USP Talon (1) with Pulse-Cannon (1) + 10,000 starter credits */
+    g_player[0].ship_id     = (mode == GMODE_SUPER_ARC) ? 2u : 1u;
+    g_player[0].shield_id   = 1u;
+    g_player[0].power_id    = 1u;
+    g_player[0].front_port  = (mode == GMODE_SUPER_ARC) ? 15u : 1u;
+    g_player[0].front_power = (mode == GMODE_SUPER_ARC) ? 4u : 1u;
+    g_player[0].rear_port   = (mode == GMODE_SUPER_ARC) ? 11u : 0u;
+    g_player[0].rear_power  = 1u;
+    g_player[0].cash        = 10000UL;
+    g_player[0].score       = 0UL;
+    g_player[0].is_alive    = 1u;
+    tyr_apply_player_loadout(&g_player[0]);
+
+    if (g_state.two_player)
+    {
+        g_player[1].ship_id     = 2u;
+        g_player[1].shield_id   = 1u;
+        g_player[1].power_id    = 1u;
+        g_player[1].front_port  = 15u; /* Vulcan Cannon for P2 */
+        g_player[1].front_power = 2u;
+        g_player[1].is_alive    = 1u;
+        tyr_apply_player_loadout(&g_player[1]);
+    }
+}
+
+SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
+{
+    static const char *const main_items[6] = {
+        "START NEW GAME",
+        "LOAD GAME",
+        "HIGH SCORES",
+        "OPTIONS",
+        "JUKEBOX",
+        "DESTRUCT!"
+    };
+    static const char *const mode_items[4] = {
+        "1 PLAYER FULL GAME",
+        "1 PLAYER ARCADE",
+        "2 PLAYER ARCADE",
+        "SUPER ARCADE"
+    };
+    static const char *const ep_items[4] = {
+        "EPISODE 1: ESCAPE",
+        "EPISODE 2: TREACHERY",
+        "EPISODE 3: MISSION SUICIDE",
+        "EPISODE 4: AN END TO FATE"
+    };
+    static const char *const diff_items[4] = {
+        "EASY", "NORMAL", "HARD", "IMPOSSIBLE"
+    };
+
+    vicx_mode_menu();
+    c64_cls(0, 1);
+
+    uint8_t sel = 0u;
+    bool reload_title = true;
+    bool dirty = true;
+
+    for (;;)
+    {
+        if (reload_title)
+        {
+            reload_title = false;
+            vicx_menu_load_pic(4u, true, true); /* pic #4: Tyrian planet + pal 8 */
+            dirty = true;
+        }
+
+        if (dirty)
+        {
+            dirty = false;
+            vicx_menu_copy_backdrop_to_screen();
+            blit_begin_frame();
+
+            /* Original metallic TYRIAN title logo (PLANET_SHAPES, index 146) */
+            blit_spr1(11, 4, TYR_SPR1_PLANETS, 146u);
+
+            for (uint8_t i = 0; i < 6u; ++i)
+            {
+                uint8_t st = (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
+                tyr_draw_text_center(160, (int16_t)(98 + i * 15), TYR_FONT_SMALL, st, true, main_items[i]);
+            }
+            tyr_draw_text(4, 191, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "OPENTYRIAN VIC-X");
+            blit_end_frame_flip();
+        }
+
+        sys_wait_frame();
+        uint8_t nav = ui_poll_nav();
+        if (nav & UI_UP)
+        {
+            sel = (sel == 0u) ? 5u : (uint8_t)(sel - 1u);
+            dirty = true;
+        }
+        else if (nav & UI_DOWN)
+        {
+            sel = (uint8_t)((sel + 1u) % 6u);
+            dirty = true;
+        }
+        else if (nav & UI_OK)
+        {
+            if (sel == 0u)
+            {
+                uint8_t mode = run_list_menu("SELECT GAME MODE", mode_items, 4u, 0u);
+                if (mode != 0xFFu)
+                {
+                    uint8_t ep = run_list_menu("SELECT EPISODE", ep_items, 4u, 0u);
+                    if (ep != 0xFFu)
+                    {
+                        uint8_t diff = run_list_menu("SELECT DIFFICULTY", diff_items, 4u, 1u);
+                        if (diff != 0xFFu)
+                        {
+                            setup_new_game(mode, ep, diff);
+                            return (mode == GMODE_STORY) ? APP_SHOP : APP_PLAY;
+                        }
+                    }
+                }
+                reload_title = true;
+            }
+            else if (sel == 1u)
+            {
+                if (run_load_menu())
+                    return APP_SHOP;
+                reload_title = true;
+            }
+            else if (sel == 2u)
+            {
+                run_high_scores();
+                reload_title = true;
+            }
+            else if (sel == 3u)
+            {
+                run_options_menu();
+                reload_title = true;
+            }
+            else if (sel == 4u)
+            {
+                return APP_JUKEBOX;
+            }
+            else if (sel == 5u)
+            {
+                return APP_DESTRUCT;
+            }
+        }
+    }
 }

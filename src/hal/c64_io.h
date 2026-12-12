@@ -68,9 +68,21 @@ bool     key_down(uint8_t row, uint8_t col);
 #define key_f5()      key_down(0, 6)
 #define key_f7()      key_down(0, 3)
 
-/* UCI REU auto-loader (loads filename into 16 MB REU from SD/USB on C64U) */
+/* UI navigation bitmask (debounced edge-triggered) */
+#define UI_UP      0x01u
+#define UI_DOWN    0x02u
+#define UI_LEFT    0x04u
+#define UI_RIGHT   0x08u
+#define UI_OK      0x10u
+#define UI_CANCEL  0x20u
+
+uint8_t  ui_poll_nav(void);
+
+/* UCI REU auto-loader & persistent file I/O (TYRIAN.SAV on SD/USB) */
 bool     uci_present(void);
 bool     uci_load_reu(const char *filename, const char *expected_sig16);
+bool     uci_save_file(const char *filename, const void *data, uint16_t len);
+bool     uci_load_file(const char *filename, void *data, uint16_t len);
 
 /* Small numeric debug helper (prints 4-digit hex or 5-digit decimal on $0400) */
 void     c64_print_u16(uint8_t col, uint8_t row, uint16_t val);
