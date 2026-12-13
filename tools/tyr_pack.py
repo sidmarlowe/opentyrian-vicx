@@ -111,33 +111,37 @@ def recolor_font_glyph(pix: bytes, style: int, f_idx: int) -> bytes:
 
 def parse_credits(data_dir: Path):
     """Decrypt tyrian.cdt into fixed 48-byte records: (u8 style, char text[47]).
-    style: 0 = silver, 1 = gold header, 2 = blank spacer line.
+    In Tyrian's tyrian.cdt, every non-blank line (except '* CREDITS *') begins with
+    a single uppercase palette-hue code 'A'..'P' (mainint.c:2482: color = s[0] - 65,
+    text = &s[1]). Strip that prefix and highlight block headers/names in gold (1)
+    and role/body lines in silver (0), with blank spacer lines as style 2.
     """
-    lines = [
-        "*C64 ULTIMATE / VIC-X PORT",
-        "SID MARLOWE",
+    raw_lines = [
+        "* C64 ULTIMATE / VIC-X PORT *",
+        "PSid Marlowe",
         ".",
     ] + decrypt_tyrian_lines(find_ci(data_dir, "tyrian.cdt").read_bytes())
     out = bytearray()
-    for raw_ln in lines:
+    prev_blank = True
+    for raw_ln in raw_lines:
         s = raw_ln.strip()
         if not s or s == ".":
             out.append(2)
             out.extend(bytes(47))
+            prev_blank = True
             continue
-        style = 0
-        if s[0] in ("M", "m", "*"):
+        if s[0] == "*":
             style = 1
-            if s[0] in ("M", "m"):
+        else:
+            if "A" <= s[0] <= "P" and len(s) > 1:
                 s = s[1:].strip()
-        elif s[0] in ("P", "p", "H", "h", "T", "t"):
-            style = 0
-            s = s[1:].strip()
+            style = 1 if (prev_blank or s.startswith("-")) else 0
+        prev_blank = False
         tb = s.upper().encode("ascii", "replace")[:46]
         out.append(style)
         out.extend(tb)
         out.extend(bytes(47 - len(tb)))
-    return bytes(out), len(lines)
+    return bytes(out), len(raw_lines)
 
 
 def _decode_run_skip_dump(image: bytearray, rec: bytes):
