@@ -126,9 +126,10 @@ void key_poll(void)
 {
     CIA1_DDRA = 0xFF;
     CIA1_DDRB = 0x00;
-    for (uint8_t r = 0; r < 8u; ++r)
+    uint8_t mask = 1u;
+    for (uint8_t r = 0; r < 8u; ++r, mask <<= 1)
     {
-        CIA1_PRA = (uint8_t)(~(1u << r));
+        CIA1_PRA = (uint8_t)(~mask);
         key_matrix[r] = (uint8_t)(~CIA1_PRB);
     }
     CIA1_PRA = 0xFF;
@@ -243,14 +244,20 @@ void uci_close(void)
     (void)uci_exec(64u);
 }
 
-bool uci_open_read(const char *filename)
+__attribute__((noinline))
+static bool uci_open_mode(uint8_t mode, const char *filename)
 {
     UCI_CMD = 0x01; /* DOS1 target */
     UCI_CMD = 0x02; /* OPEN_FILE */
-    UCI_CMD = 0x01; /* FA_READ */
+    UCI_CMD = mode;
     while (*filename)
         UCI_CMD = (uint8_t)(*filename++);
     return uci_exec(64u);
+}
+
+bool uci_open_read(const char *filename)
+{
+    return uci_open_mode(0x01u, filename);
 }
 
 bool uci_load_reu(const char *filename, const char *expected_sig16)
@@ -273,8 +280,9 @@ bool uci_load_reu(const char *filename, const char *expected_sig16)
     /* DOS1 LOAD_REU: dest = 0, length = 16 MB ($01000000) */
     UCI_CMD = 0x01;
     UCI_CMD = 0x21;
-    UCI_CMD = 0x00; UCI_CMD = 0x00; UCI_CMD = 0x00; UCI_CMD = 0x00;
-    UCI_CMD = 0x00; UCI_CMD = 0x00; UCI_CMD = 0x00; UCI_CMD = 0x01;
+    for (uint8_t z = 0; z < 7u; ++z)
+        UCI_CMD = 0x00;
+    UCI_CMD = 0x01;
     bool ok = uci_exec(255u);
 
     uci_close();
@@ -290,13 +298,7 @@ bool uci_save_file(const char *filename, const void *data, uint16_t len)
         return false;
 
     UCI_CTRL = 0x0C;
-    /* DOS1 OPEN_FILE: FA_WRITE | FA_CREATE_ALWAYS (0x0A) */
-    UCI_CMD = 0x01;
-    UCI_CMD = 0x02;
-    UCI_CMD = 0x0A;
-    for (const char *s = filename; *s; ++s)
-        UCI_CMD = (uint8_t)*s;
-    if (!uci_exec(64u))
+    if (!uci_open_mode(0x0Au, filename)) /* FA_WRITE | FA_CREATE_ALWAYS */
         return false;
 
     const uint8_t *p = (const uint8_t *)data;

@@ -234,11 +234,13 @@ SEC_OVL_EXTRAS static uint8_t run_jukebox(void)
 SEC_OVL_EXTRAS static void run_credits(void)
 {
     vicx_mode_menu();
-    vicx_menu_load_pic(4u, true, true); /* pic #4: Tyrian planet + pal 8 */
+    vicx_menu_load_pic(4u, false, true); /* pic #4: Tyrian planet on Front ($00000) + pal 8 */
+    vicx_menu_double_buf(true);          /* True double-buffer ($00000 <-> $10000): zero flicker! */
     sid_play_song(SONG_END_LEVEL);
 
-    /* Use g_enemies scratch for 14-line scrolling window (14 * 48 = 672 B) */
+    /* Use g_enemies scratch for 16-line scrolling window (16 * 48 = 768 B) */
     tyr_credit_line_t *win = (tyr_credit_line_t *)g_enemies;
+    int16_t line_x[CRD_VISIBLE_ROWS + 2u];
     uint16_t total_px = (uint16_t)(TYR_CREDITS_COUNT * 16u + 216u);
     uint16_t cached_top = 0xFFFFu;
 
@@ -254,11 +256,18 @@ SEC_OVL_EXTRAS static void run_credits(void)
             if (n > 0u)
                 reu_read(win, TYR_CREDITS_XRAM + (uint32_t)top_line * sizeof(tyr_credit_line_t),
                          (uint16_t)(n * sizeof(tyr_credit_line_t)));
+            /* Precompute centered X once per 16 scroll steps (avoids ~300 REU reads/frame!) */
+            for (uint8_t i = 0; i < (uint8_t)n; ++i)
+            {
+                if (win[i].style == 2u || win[i].text[0] == '\0')
+                    line_x[i] = 160;
+                else
+                    line_x[i] = (int16_t)(160 - (int16_t)(tyr_text_width(TYR_FONT_SMALL, win[i].text) >> 1));
+            }
         }
 
-        /* Wait for VBlank BEFORE copying backdrop + blitting text for tear-free scroll */
-        sys_wait_frame();
-        vicx_menu_copy_backdrop_to_screen();
+        /* Draw entire frame onto the OFF-SCREEN VRAM buffer, then atomically flip at VBlank */
+        vicx_menu_load_pic(4u, vicx_cur_back_buf() != 0u, false);
         blit_begin_frame();
         for (uint8_t i = 0; i < CRD_VISIBLE_ROWS + 2u; ++i)
         {
@@ -271,23 +280,26 @@ SEC_OVL_EXTRAS static void run_credits(void)
             if (win[i].style == 2u || win[i].text[0] == '\0')
                 continue;
             uint8_t st = (win[i].style == 1u) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
-            tyr_draw_text_center(160, py, TYR_FONT_SMALL, st, true, win[i].text);
+            tyr_draw_text(line_x[i], py, TYR_FONT_SMALL, st, true, win[i].text);
         }
-        blit_end_frame_flip();
+        blit_end_frame_finish();
+        sys_wait_frame();
+        blit_flip_front();
 
         uint8_t nav = ui_poll_nav();
         if (nav & (UI_OK | UI_CANCEL))
         {
             sid_play_sfx(SFX_CLICK);
-            return;
+            break;
         }
         sys_wait_frame();
         if (ui_poll_nav() & (UI_OK | UI_CANCEL))
         {
             sid_play_sfx(SFX_CLICK);
-            return;
+            break;
         }
     }
+    vicx_menu_double_buf(false);
 }
 
 SEC_OVL_EXTRAS static void run_ending_fmv(void)

@@ -287,7 +287,7 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
     memset(g_eshot_avail, 0, sizeof(g_eshot_avail));
     memset(g_explosions, 0, sizeof(g_explosions));
 
-    /* Load static Sprite2 bank directories */
+    /* Load static Sprite2 bank directories & cache presence bitmasks (zero reu_read in gameplay!) */
     asset_get_spr2_bank(TYR_BANK_SHOTS1,     &g_state.bank_shots1);
     asset_get_spr2_bank(TYR_BANK_SHIPS,      &g_state.bank_ships);
     asset_get_spr2_bank(TYR_BANK_POWERUPS,   &g_state.bank_powerups);
@@ -295,6 +295,13 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
     asset_get_spr2_bank(TYR_BANK_SHOTS2,      &g_state.bank_shots2);
     asset_get_spr2_bank(TYR_BANK_EXPLOSIONS,  &g_state.bank_explosions);
     asset_get_spr2_bank(TYR_BANK_SHIP_SHADOW, &g_state.bank_ship_shadow);
+    asset_cache_spr2_mask(4u,  &g_state.bank_shots1);
+    asset_cache_spr2_mask(5u,  &g_state.bank_ships);
+    asset_cache_spr2_mask(6u,  &g_state.bank_powerups);
+    asset_cache_spr2_mask(7u,  &g_state.bank_coins);
+    asset_cache_spr2_mask(8u,  &g_state.bank_shots2);
+    asset_cache_spr2_mask(9u,  &g_state.bank_explosions);
+    asset_cache_spr2_mask(10u, &g_state.bank_ship_shadow);
 
     for (uint8_t i = 0; i < 4u; ++i)
     {

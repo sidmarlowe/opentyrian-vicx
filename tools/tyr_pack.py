@@ -933,37 +933,40 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
     font_dir_xram = alloc(bytes(font_dir_blob))
     cursor = align256(cursor)
 
-    # 5. Main Sprite2 sheets (8..12 -> banks 0..4) + newsh*.shp (banks 5..38) + directory
+    # 5. Main Sprite2 sheets (8..12 -> banks 0..4) + newsh*.shp (banks 5..38) + shadow bank
+    # Packed contiguously at fixed 168-byte stride (12x14) preceded by a 40-byte presence bitmask
+    # (38 B for up to 304 sprites + 2 B pad at data_xram - 40) for zero-REU runtime addressing!
     spr2_count = 0
     spr2_banks = []
 
-    for sheet in main_sheets:
-        addrs = []
-        for s in sheet:
-            if not s:
-                addrs.append(0)
-            else:
-                addrs.append(alloc(s))
+    def pack_spr2_bank(sheet):
+        nonlocal spr2_count
+        count = len(sheet)
+        assert count <= 304, f"Sprite2 bank too large: {count}"
+        mask = bytearray(40)
+        pixels = bytearray(count * 168)
+        for idx, s in enumerate(sheet):
+            if s:
+                mask[idx >> 3] |= (1 << (idx & 7))
+                pixels[idx * 168:idx * 168 + len(s)] = s
                 spr2_count += 1
-        spr2_banks.append(addrs)
+        alloc(bytes(mask))
+        data_addr = alloc(bytes(pixels))
+        spr2_banks.append((data_addr, count))
+
+    for sheet in main_sheets:
+        pack_spr2_bank(sheet)
 
     for ch in NEWSH_CHARS:
         raw = find_ci(data_dir, f"newsh{ch}.shp").read_bytes()
-        sheet = decode_sprite2_sheet(raw)
-        addrs = []
-        for s in sheet:
-            if not s:
-                addrs.append(0)
-            else:
-                addrs.append(alloc(s))
-                spr2_count += 1
-        spr2_banks.append(addrs)
+        pack_spr2_bank(decode_sprite2_sheet(raw))
+
     # 5b. Pre-baked 50%-dithered Ship Shadow Sprite2 bank (from spriteSheet9)
     ship_shadow_bank_id = len(spr2_banks)
-    shadow_addrs = []
+    shadow_sheet = []
     for s in main_sheets[1]:
         if not s:
-            shadow_addrs.append(0)
+            shadow_sheet.append(b"")
         else:
             sh = bytearray(len(s))
             for y in range(14):
@@ -971,16 +974,13 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
                 for x in range(12):
                     if s[row + x] != 0 and ((x ^ y) & 1):
                         sh[row + x] = 0x01
-            shadow_addrs.append(alloc(bytes(sh)))
-            spr2_count += 1
-    spr2_banks.append(shadow_addrs)
+            shadow_sheet.append(bytes(sh))
+    pack_spr2_bank(shadow_sheet)
     cursor = align256(cursor)
 
     spr2_top_dir = bytearray()
-    for addrs in spr2_banks:
-        tbl_blob = b"".join(struct.pack("<I", a) for a in addrs)
-        tbl_addr = alloc(tbl_blob)
-        spr2_top_dir.extend(struct.pack("<IHH", tbl_addr, len(addrs), 0))
+    for data_addr, count in spr2_banks:
+        spr2_top_dir.extend(struct.pack("<IHH", data_addr, count, 0xFFFF))
     cursor = align256(cursor)
     spr2_dir_xram = alloc(bytes(spr2_top_dir))
     cursor = align256(cursor)

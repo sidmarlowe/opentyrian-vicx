@@ -42,6 +42,13 @@ static uint8_t star_x[STAR_COUNT];
 static uint8_t star_y[STAR_COUNT];
 static uint8_t star_col[STAR_COUNT];
 
+/* Compact pure-8-bit SoA list of on-screen shootable enemies for O(P*active) shot collision */
+#define TYR_TGT_MAX 48u
+__attribute__((section(".staging"))) static uint8_t tgt_idx[TYR_TGT_MAX];  /* bit 7 = size, 0..6 = slot */
+__attribute__((section(".staging"))) static uint8_t tgt_ey_b[TYR_TGT_MAX]; /* ey + 20 */
+__attribute__((section(".staging"))) static uint8_t tgt_sx_h[TYR_TGT_MAX]; /* (sx + 24) >> 1 */
+static uint8_t tgt_count;
+
 /* Per-layer horizontal parallax offsets (matching OpenTyrian mapXOfs / mapX2Ofs / mapX3Ofs) */
 static uint8_t map_x1_ofs;
 static uint8_t map_x2_ofs;
@@ -1485,33 +1492,28 @@ SEC_OVL_PLAY static void update_and_draw_pshots(void)
         if (gr < 60000u)
             draw_shot_sprite(sh->x, sh->y, gr);
 
-        /* Collide against active enemies */
-        tyr_enemy_t *e = g_enemies;
-        for (uint8_t i = 0; i < TYR_MAX_ENEMIES; ++i, ++e)
+        /* Collide against pre-filtered on-screen shootable enemies (pure 8-bit SoA checks!) */
+        uint8_t sy_b = (uint8_t)(sh->y + 20);
+        uint8_t sx_h = (uint8_t)((uint16_t)(sh->x + 24) >> 1);
+        for (uint8_t k = 0; k < tgt_count; ++k)
         {
+            uint8_t raw = tgt_idx[k];
+            uint8_t i   = (uint8_t)(raw & 0x7Fu);
             if (g_enemy_avail[i] != 0u)
                 continue;
-            if (e->armorleft == 255u || (e->flags & ENF_SCOREITEM) != 0u)
-                continue; /* pickup or invulnerable scenery */
-
-            /* Fast vertical reject before horizontal offset math */
-            int16_t hh = e->size ? 18 : 10;
-            int16_t dy = sh->y - e->ey;
-            if (dy <= -hh || dy >= hh)
+            uint8_t h1 = (raw & 0x80u) ? 17u : 9u;
+            if ((uint8_t)((uint8_t)(sy_b - tgt_ey_b[k]) + h1) >= (uint8_t)((h1 << 1) + 1u))
                 continue;
-
-            /* Playfield screen X matching update_and_draw_enemies: ex + mapoffset - 24 */
-            int16_t sx = (int16_t)(e->ex + e->mapoffset - 24);
-            int16_t hw = e->size ? 16 : 9;
-            int16_t dx = sh->x - sx;
-            if (dx > -hw && dx < hw)
+            uint8_t w1 = (raw & 0x80u) ? 8u : 5u;
+            if ((uint8_t)((uint8_t)(sx_h - tgt_sx_h[k]) + w1) < (uint8_t)((w1 << 1) + 1u))
             {
                 g_pshot_avail[s] = 0u;
-                handle_enemy_hit(i, e, sh->dmg, sh->x, sh->y);
+                handle_enemy_hit(i, &g_enemies[i], sh->dmg, sh->x, sh->y);
                 break;
             }
         }
     }
+    tgt_count = 0u;
 }
 
 __attribute__((noinline))
@@ -1769,6 +1771,21 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start)
                     if (e->armorleft != 255u)
                         handle_enemy_hit(i, e, cdmg, (int16_t)(sx + 6), (int16_t)(e->ey + 7));
                 }
+            }
+        }
+
+        /* Register surviving on-screen shootable enemy for fast shot collision */
+        if (g_enemy_avail[i] == 0u && e->armorleft != 255u && (e->flags & ENF_SCOREITEM) == 0u &&
+            tgt_count < TYR_TGT_MAX)
+        {
+            uint16_t ux = (uint16_t)(sx + e->exc + 24);
+            uint16_t uy = (uint16_t)(e->ey + 20);
+            if (ux < 308u && uy < 224u)
+            {
+                uint8_t k = tgt_count++;
+                tgt_idx[k]  = (uint8_t)(i | (e->size ? 0x80u : 0u));
+                tgt_ey_b[k] = (uint8_t)uy;
+                tgt_sx_h[k] = (uint8_t)(ux >> 1);
             }
         }
     }
@@ -2221,6 +2238,7 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
     memset(map_cached_row, 0xFF, sizeof(map_cached_row));
     memset(&hud_st, 0xFF, sizeof(hud_st));
     memset(&fx, 0, sizeof(fx));
+    tgt_count       = 0u;
     filter_hue      = -99;
     filter_bright   = -99;
     pal_last_hue    = -99;
@@ -2441,6 +2459,10 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         /* Top enemies (slots 50..74) when !top_enemy_over */
         if (!fx.top_enemy_over)
             update_and_draw_enemies(50u);
+
+        /* Flush BG2/BG3 + enemies asynchronously so VIC-X DMA runs 100% in parallel
+         * with zero-REU shot, collision, ship, sidekick, and explosion CPU work! */
+        blit_flush();
 
         /* Player shots & Enemy shots */
         update_and_draw_pshots();

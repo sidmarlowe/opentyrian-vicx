@@ -49,7 +49,7 @@
 #define TYR_SPR1_WEAPONS   6u
 
 /* Maximum descriptors staged in C64 RAM ($E000) before automatic mid-frame flush */
-#define DMA_BATCH_MAX      180u
+#define DMA_BATCH_MAX      140u
 #define DMA_MENU_BATCH_MAX 46u
 
 /* Opaque dark-black index used for HUD wells on Layer 1 TILE8 */
@@ -71,9 +71,11 @@ typedef struct __attribute__((packed)) {
 
 /* Mode switching & menu picture helpers */
 void     vicx_mode_menu(void);
+void     vicx_menu_double_buf(bool enable);
 void     vicx_enter_gameplay_state(void);
 void     vicx_menu_load_pic(uint8_t pic_id_1based, bool to_backdrop, bool load_pal);
 void     vicx_menu_copy_backdrop_to_screen(void);
+uint8_t  vicx_cur_back_buf(void);
 void     vicx_fade_palette_xram(uint32_t pal_xram, uint8_t steps, bool fade_in);
 void     vicx_pal_filter(uint32_t pal_xram, int8_t hue, int8_t bright);
 
@@ -109,9 +111,8 @@ void     tyr_draw_text_center(int16_t cx, int16_t y, uint8_t font, uint8_t style
 void     tyr_draw_u32(int16_t x, int16_t y, uint8_t font, uint8_t style, uint32_t val);
 
 /* Layer 1 writable HUD helpers (coordinates in 320x200 screen space) */
-void     hud_put_pixel(uint16_t x, uint16_t y, uint8_t color);
-void     hud_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t color);
-void     hud_draw_vbar(uint16_t x, uint16_t bottom_y, uint8_t val, uint8_t max_val, uint8_t col_base);
+void     hud_fill_rect(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t color);
+void     hud_draw_vbar(uint16_t x, uint8_t bottom_y, uint8_t val, uint8_t max_val, uint8_t col_base);
 void     hud_update_power(uint8_t cur, uint8_t prev);
 void     hud_draw_boss_bar(uint8_t cur_hp, uint8_t max_hp);
 void     hud_draw_tiny_glyph(uint16_t x, uint8_t y, uint8_t gid);
@@ -120,6 +121,7 @@ void     hud_update_fps(void);
 
 /* XRAM directory fetchers */
 void     asset_get_spr2_bank(uint8_t bank_id, spr2_bank_info_t *out);
+void     asset_cache_spr2_mask(uint8_t slot, spr2_bank_info_t *bank);
 uint32_t asset_get_spr2_addr(const spr2_bank_info_t *bank, uint16_t index_1based);
 
 #endif /* HAL_VICX_BLIT_H */

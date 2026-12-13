@@ -42,16 +42,26 @@ __attribute__((noinline))
 void vicx_dma_run0(uint8_t op, uint8_t flags, uint32_t src, uint32_t dst,
                    uint16_t len, uint8_t fill)
 {
-    vicx_dma_desc_t d;
-    memset(&d, 0, sizeof(d));
-    d.op    = op;
-    d.flags = flags;
-    d.src   = src;
-    d.dst   = dst;
-    d.len   = len;
-    d.fill  = fill;
-    d.next  = VICX_DMA_NONE;
-    vicx_dma_submit(0, &d);
+    vicx_dma_wait();
+    vicx_p0_set(VICX_DMADESC, VICX_STEP_1);
+    VICX_P0_DATA = op;
+    VICX_P0_DATA = flags;
+    VICX_P0_DATA = (uint8_t)src;
+    VICX_P0_DATA = (uint8_t)(src >> 8);
+    VICX_P0_DATA = (uint8_t)(src >> 16);
+    VICX_P0_DATA = 0u;
+    VICX_P0_DATA = (uint8_t)dst;
+    VICX_P0_DATA = (uint8_t)(dst >> 8);
+    VICX_P0_DATA = (uint8_t)(dst >> 16);
+    VICX_P0_DATA = 0u;
+    VICX_P0_DATA = (uint8_t)len;
+    VICX_P0_DATA = (uint8_t)(len >> 8);
+    for (uint8_t z = 0; z < 6u; ++z)
+        VICX_P0_DATA = 0u;
+    VICX_P0_DATA = fill;
+    VICX_P0_DATA = 0u;
+    VICX_P0_DATA = VICX_DMA_NONE;
+    VICX_DMA_CMD = 0u;
     vicx_dma_wait();
 }
 
@@ -70,17 +80,12 @@ void vicx_set_layer0_bitmap8(uint32_t vram_base, uint16_t stride)
     vicx_p0_set(VICX_LAYER0, VICX_STEP_1);
     VICX_P0_DATA = VICX_LMODE_BITMAP8;                 /* +0 mode */
     VICX_P0_DATA = 0;                                  /* +1 mapsize */
-    VICX_P0_DATA = (uint8_t)(vram_base & 0xFFu);       /* +2 base lo */
-    VICX_P0_DATA = (uint8_t)((vram_base >> 8) & 0xFFu);/* +3 base mid */
+    VICX_P0_DATA = (uint8_t)(vram_base & 0xFFu);        /* +2 base lo */
+    VICX_P0_DATA = (uint8_t)((vram_base >> 8) & 0xFFu); /* +3 base mid */
     VICX_P0_DATA = (uint8_t)((vram_base >> 16) & 0xFFu);/* +4 base hi */
-    VICX_P0_DATA = 0;                                  /* +5 tilebase lo */
-    VICX_P0_DATA = 0;                                  /* +6 tilebase mid */
-    VICX_P0_DATA = 0;                                  /* +7 tilebase hi */
-    VICX_P0_DATA = 0;                                  /* +8 scrollx lo */
-    VICX_P0_DATA = 0;                                  /* +9 scrollx hi */
-    VICX_P0_DATA = 0;                                  /* +10 scrolly lo */
-    VICX_P0_DATA = 0;                                  /* +11 scrolly hi */
-    VICX_P0_DATA = (uint8_t)(stride & 0xFFu);          /* +12 stride lo */
+    for (uint8_t z = 0; z < 7u; ++z)
+        VICX_P0_DATA = 0u;                              /* +5..+11 tilebase, scrollx, scrolly */
+    VICX_P0_DATA = (uint8_t)(stride & 0xFFu);           /* +12 stride lo */
     VICX_P0_DATA = (uint8_t)((stride >> 8) & 0xFFu);   /* +13 stride hi */
     VICX_P0_DATA = 0;                                  /* +14 palbank */
 }
@@ -97,38 +102,32 @@ void vicx_load_palette_xram(uint32_t xram_addr)
     vicx_dma_copy_xram_to_vram(xram_addr, VICX_PALETTE, 1024);
 }
 
-void reu_read(void *c64_dst, uint32_t xram_src, uint16_t len)
+__attribute__((noinline))
+static void reu_xfer(uint16_t c64_addr, uint32_t xram_addr, uint16_t len, uint8_t cmd)
 {
     /* Wait for any active VIC-X DMA list to fully finish across I/O cycles
      * before starting an REU transfer on the shared XRAM/SDRAM bus. */
     while ((VICX_DMA_CMD & VICX_DMA_BUSY) || (VICX_DMA_CMD & VICX_DMA_BUSY))
         ;
-    uint16_t dst = (uint16_t)c64_dst;
-    REU_C64_LO   = (uint8_t)(dst & 0xFFu);
-    REU_C64_HI   = (uint8_t)(dst >> 8);
-    REU_ADDR_LO  = (uint8_t)(xram_src & 0xFFu);
-    REU_ADDR_MID = (uint8_t)((xram_src >> 8) & 0xFFu);
-    REU_ADDR_HI  = (uint8_t)((xram_src >> 16) & 0xFFu);
+    REU_C64_LO   = (uint8_t)(c64_addr & 0xFFu);
+    REU_C64_HI   = (uint8_t)(c64_addr >> 8);
+    REU_ADDR_LO  = (uint8_t)(xram_addr & 0xFFu);
+    REU_ADDR_MID = (uint8_t)((xram_addr >> 8) & 0xFFu);
+    REU_ADDR_HI  = (uint8_t)((xram_addr >> 16) & 0xFFu);
     REU_LEN_LO   = (uint8_t)(len & 0xFFu);
     REU_LEN_HI   = (uint8_t)(len >> 8);
     REU_CTRL     = 0x00;
-    REU_CMD      = REU_CMD_REU_TO_C64;
+    REU_CMD      = cmd;
+}
+
+void reu_read(void *c64_dst, uint32_t xram_src, uint16_t len)
+{
+    reu_xfer((uint16_t)c64_dst, xram_src, len, REU_CMD_REU_TO_C64);
 }
 
 void reu_write(uint32_t xram_dst, const void *c64_src, uint16_t len)
 {
-    while ((VICX_DMA_CMD & VICX_DMA_BUSY) || (VICX_DMA_CMD & VICX_DMA_BUSY))
-        ;
-    uint16_t src = (uint16_t)c64_src;
-    REU_C64_LO   = (uint8_t)(src & 0xFFu);
-    REU_C64_HI   = (uint8_t)(src >> 8);
-    REU_ADDR_LO  = (uint8_t)(xram_dst & 0xFFu);
-    REU_ADDR_MID = (uint8_t)((xram_dst >> 8) & 0xFFu);
-    REU_ADDR_HI  = (uint8_t)((xram_dst >> 16) & 0xFFu);
-    REU_LEN_LO   = (uint8_t)(len & 0xFFu);
-    REU_LEN_HI   = (uint8_t)(len >> 8);
-    REU_CTRL     = 0x00;
-    REU_CMD      = REU_CMD_C64_TO_REU;
+    reu_xfer((uint16_t)c64_src, xram_dst, len, REU_CMD_C64_TO_REU);
 }
 
 bool reu_check_sig(const char *sig16)
@@ -165,15 +164,6 @@ ovl_id_t ovl_current(void)
     return active_overlay;
 }
 
-static uint8_t ascii_to_screencode(char c)
-{
-    if (c >= 'a' && c <= 'z')
-        return (uint8_t)(c - 'a' + 1);
-    if (c >= 'A' && c <= 'Z')
-        return (uint8_t)(c - 'A' + 1);
-    return (uint8_t)c;
-}
-
 void c64_cls(uint8_t bg, uint8_t fg)
 {
     volatile uint8_t *scr = (volatile uint8_t *)0x0400;
@@ -189,9 +179,13 @@ void c64_cls(uint8_t bg, uint8_t fg)
 
 void c64_print(uint8_t col_x, uint8_t row_y, const char *str)
 {
-    volatile uint8_t *scr = (volatile uint8_t *)0x0400 + ((uint16_t)row_y * 40u) + col_x;
+    uint16_t ofs = (uint16_t)(((uint16_t)row_y << 5) + ((uint16_t)row_y << 3) + col_x);
+    volatile uint8_t *scr = (volatile uint8_t *)0x0400 + ofs;
     while (*str)
     {
-        *scr++ = ascii_to_screencode(*str++);
+        uint8_t c = (uint8_t)*str++;
+        if (c >= 'A' && c <= 'Z')
+            c -= 64u;
+        *scr++ = c;
     }
 }
