@@ -1,6 +1,6 @@
 /*
  * OpenTyrian for C64 Ultimate / VIC-X
- * Copyright (C) 2026 [Author]
+ * Copyright (C) 2026 Sid Marlowe
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  *

@@ -80,4 +80,4 @@ x64sc -vicx -u64turbo 2 -u64speed 48 +u64badlines -reu -reusize 16384 -reuimage 
 
 ## License
 
-GPL-2.0-or-later (see [COPYING](COPYING)). Derived from OpenTyrian (`Copyright (C) The OpenTyrian Development Team`). Original *Tyrian 2.1* data files are released under their own freeware license and are not distributed with this repository.
+GPL-2.0-or-later (see [COPYING](COPYING)). C64 Ultimate / VIC-X port `Copyright (C) 2026 Sid Marlowe`. Derived from OpenTyrian (`Copyright (C) The OpenTyrian Development Team`). Original *Tyrian 2.1* data files are released under their own freeware license and are not distributed with this repository.

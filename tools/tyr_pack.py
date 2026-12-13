@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Copyright (C) 2026 [Author]
+# Copyright (C) 2026 Sid Marlowe
 """Tyrian 2.1 -> VIC-X 16 MB XRAM (REU) asset converter and packer.
 
 Reads an external directory of freeware Tyrian 2.1 data files (never committed
@@ -103,7 +103,11 @@ def parse_credits(data_dir: Path):
     """Decrypt tyrian.cdt into fixed 48-byte records: (u8 style, char text[47]).
     style: 0 = silver, 1 = gold header, 2 = blank spacer line.
     """
-    lines = decrypt_tyrian_lines(find_ci(data_dir, "tyrian.cdt").read_bytes())
+    lines = [
+        "*C64 ULTIMATE / VIC-X PORT",
+        "SID MARLOWE",
+        ".",
+    ] + decrypt_tyrian_lines(find_ci(data_dir, "tyrian.cdt").read_bytes())
     out = bytearray()
     for raw_ln in lines:
         s = raw_ln.strip()
