@@ -77,12 +77,14 @@ def decrypt_tyrian_lines(raw: bytes):
     return lines
 
 
-def recolor_font_glyph(pix: bytes, style: int) -> bytes:
+def recolor_font_glyph(pix: bytes, style: int, f_idx: int) -> bytes:
     """Pre-bake Tyrian hue/value recolored font glyph for direct 2D DMA blitting.
-    Matches OpenTyrian's hue 15 (-3 normal, +4 glowing highlight) across all palettes.
-    style 0: normal menu text (hue 15, brightness -3)
-    style 1: highlighted/selected text (hue 15, brightness +4)
-    style 2: dark drop shadow (index 0x01)
+    Matches OpenTyrian's hue 15 shading across all palettes while clamping the
+    value nibble to <= 13 (0xFD) so glyphs never touch special palette indices
+    0xFE (black in pal 5) or 0xFF (red in Title Screen pal 8).
+    style 0: normal/unselected text (bronze-gold bevel)
+    style 1: highlighted/selected text (luminous cream-gold bevel)
+    style 2: dark drop shadow / outline (index 0x01)
     """
     out = bytearray(len(pix))
     for i, b in enumerate(pix):
@@ -90,11 +92,19 @@ def recolor_font_glyph(pix: bytes, style: int) -> bytes:
             out[i] = 0
         elif style == 2:
             out[i] = 0x01
-        elif style == 1:
-            v = min(15, (b & 0x0F) + 4)
-            out[i] = 0xF0 | max(8, v)
+        elif f_idx == 2:
+            # Tiny font raw nibbles span 2..10 (body 7)
+            if style == 1:
+                v = max(4, min(13, (b & 0x0F) + 5))
+            else:
+                v = max(2, min(11, (b & 0x0F) + 2))
+            out[i] = 0xF0 | v
         else:
-            v = max(2, (b & 0x0F) - 3)
+            # Large / Normal fonts raw nibbles span 3..15 (body 13)
+            if style == 1:
+                v = max(2, min(13, (b & 0x0F) - 1))
+            else:
+                v = max(1, (b & 0x0F) - 4)
             out[i] = 0xF0 | v
     return bytes(out)
 
@@ -891,7 +901,7 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
             for g_idx in range(128):
                 if g_idx < len(entries) and entries[g_idx] is not None:
                     w, h, pix = entries[g_idx]
-                    colored = recolor_font_glyph(pix, style)
+                    colored = recolor_font_glyph(pix, style, f_idx)
                     addr = alloc(colored)
                     font_dir_blob.extend(struct.pack("<IHH", addr, w, h))
                     font_glyph_count += 1

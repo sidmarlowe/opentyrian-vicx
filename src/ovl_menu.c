@@ -78,17 +78,17 @@ SEC_OVL_MENU static uint8_t run_list_menu(const char *header,
 SEC_OVL_MENU static void run_high_scores(void)
 {
     static const char *const ep_names[4] = {
-        "EPISODE 1: ESCAPE",
-        "EPISODE 2: TREACHERY",
-        "EPISODE 3: MISSION SUICIDE",
-        "EPISODE 4: AN END TO FATE"
+        "Episode 1: Escape",
+        "Episode 2: Treachery",
+        "Episode 3: Mission Suicide",
+        "Episode 4: An End to Fate"
     };
 
     sid_play_song(SONG_HIGH_SCORE);
     vicx_menu_load_pic(2u, true, true);
     vicx_menu_copy_backdrop_to_screen();
     blit_begin_frame();
-    tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "HIGH SCORES");
+    tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "High Scores");
 
     for (uint8_t i = 0; i < 4u; ++i)
     {
@@ -126,12 +126,12 @@ SEC_OVL_MENU static void run_options_menu(void)
             dirty = false;
             vicx_menu_copy_backdrop_to_screen();
             blit_begin_frame();
-            tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "OPTIONS");
+            tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "Options");
 
             static const char *const labels[5] = {
-                "MUSIC", "SOUND EFFECTS", "AUDIO CHIP", "DETAIL LEVEL", "DONE"
+                "Music", "Sound Effects", "Audio Chip", "Detail Level", "Done"
             };
-            static const char *const det_names[3] = { "LOW", "MEDIUM", "HIGH" };
+            static const char *const det_names[3] = { "Low", "Medium", "High" };
 
             for (uint8_t i = 0; i < 5u; ++i)
             {
@@ -139,9 +139,9 @@ SEC_OVL_MENU static void run_options_menu(void)
                 int16_t y = (int16_t)(56 + i * 22);
                 tyr_draw_text(44, y, TYR_FONT_SMALL, st, true, labels[i]);
                 const char *val = NULL;
-                if (i == 0u) val = g_save.music_on ? "ON" : "OFF";
-                else if (i == 1u) val = g_save.sfx_on ? "ON" : "OFF";
-                else if (i == 2u) val = g_save.dual_sid ? "DUAL SID" : "SINGLE SID";
+                if (i == 0u) val = g_save.music_on ? "On" : "Off";
+                else if (i == 1u) val = g_save.sfx_on ? "On" : "Off";
+                else if (i == 2u) val = g_save.dual_sid ? "Dual SID" : "Single SID";
                 else if (i == 3u) val = det_names[g_save.detail_level % 3u];
                 if (val)
                     tyr_draw_text(200, y, TYR_FONT_SMALL, st, true, val);
@@ -214,7 +214,7 @@ SEC_OVL_MENU static bool run_load_menu(void)
             dirty = false;
             vicx_menu_copy_backdrop_to_screen();
             blit_begin_frame();
-            tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "LOAD GAME");
+            tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "Load Game");
 
             for (uint8_t i = 0; i < TYR_SAVE_SLOTS; ++i)
             {
@@ -298,37 +298,37 @@ SEC_OVL_MENU static void setup_new_game(uint8_t mode, uint8_t ep, uint8_t diff)
 SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
 {
     static const char *const main_items[7] = {
-        "START NEW GAME",
-        "LOAD GAME",
-        "HIGH SCORES",
-        "OPTIONS",
-        "JUKEBOX",
-        "DESTRUCT!",
-        "EXTRAS / DEMOS"
+        "Start New Game",
+        "Load Game",
+        "High Scores",
+        "Options",
+        "Jukebox",
+        "Destruct!",
+        "Extras / Demos"
     };
     static const char *const extras_items[7] = {
-        "VIEW CREDITS",
-        "EPISODE 3 ENDING",
-        "DEMO 1: TYRIAN",
-        "DEMO 2: SAVARA",
-        "DEMO 3: SOH JIN",
-        "DEMO 4: MINES",
-        "DEMO 5: DELIANI"
+        "View Credits",
+        "Episode 3 Ending",
+        "Demo 1: Tyrian",
+        "Demo 2: Savara",
+        "Demo 3: Soh Jin",
+        "Demo 4: Mines",
+        "Demo 5: Deliani"
     };
     static const char *const mode_items[4] = {
-        "1 PLAYER FULL GAME",
-        "1 PLAYER ARCADE",
-        "2 PLAYER ARCADE",
-        "SUPER ARCADE"
+        "1 Player Full Game",
+        "1 Player Arcade",
+        "2 Player Arcade",
+        "Super Arcade"
     };
     static const char *const ep_items[4] = {
-        "EPISODE 1: ESCAPE",
-        "EPISODE 2: TREACHERY",
-        "EPISODE 3: MISSION SUICIDE",
-        "EPISODE 4: AN END TO FATE"
+        "Episode 1: Escape",
+        "Episode 2: Treachery",
+        "Episode 3: Mission Suicide",
+        "Episode 4: An End to Fate"
     };
     static const char *const diff_items[4] = {
-        "EASY", "NORMAL", "HARD", "IMPOSSIBLE"
+        "Easy", "Normal", "Hard", "Impossible"
     };
 
     vicx_mode_menu();
@@ -359,10 +359,16 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
 
             for (uint8_t i = 0; i < 7u; ++i)
             {
+                int16_t my = (int16_t)(102 + i * 13);
                 uint8_t st = (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
-                tyr_draw_text_center(160, (int16_t)(90 + i * 14), TYR_FONT_SMALL, st, true, main_items[i]);
+                /* Authentic OpenTyrian 4-corner dark outline behind title menu text */
+                tyr_draw_text_center(159, (int16_t)(my - 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
+                tyr_draw_text_center(161, (int16_t)(my - 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
+                tyr_draw_text_center(159, (int16_t)(my + 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
+                tyr_draw_text_center(161, (int16_t)(my + 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
+                tyr_draw_text_center(160, my, TYR_FONT_SMALL, st, false, main_items[i]);
             }
-            tyr_draw_text(4, 191, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "OPENTYRIAN VIC-X");
+            tyr_draw_text(4, 192, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "OpenTyrian VIC-X");
             blit_end_frame_flip();
         }
 
@@ -396,13 +402,13 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
             sid_play_sfx(SFX_CLICK);
             if (sel == 0u)
             {
-                uint8_t mode = run_list_menu("SELECT GAME MODE", mode_items, 4u, 0u);
+                uint8_t mode = run_list_menu("Select Game Mode", mode_items, 4u, 0u);
                 if (mode != 0xFFu)
                 {
-                    uint8_t ep = run_list_menu("SELECT EPISODE", ep_items, 4u, 0u);
+                    uint8_t ep = run_list_menu("Select Episode", ep_items, 4u, 0u);
                     if (ep != 0xFFu)
                     {
-                        uint8_t diff = run_list_menu("SELECT DIFFICULTY", diff_items, 4u, 1u);
+                        uint8_t diff = run_list_menu("Select Difficulty", diff_items, 4u, 1u);
                         if (diff != 0xFFu)
                         {
                             setup_new_game(mode, ep, diff);
@@ -438,7 +444,7 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
             }
             else if (sel == 6u)
             {
-                uint8_t ex = run_list_menu("EXTRAS / DEMOS", extras_items, 7u, 0u);
+                uint8_t ex = run_list_menu("Extras and Demos", extras_items, 7u, 0u);
                 if (ex == 0u)
                     return APP_CREDITS;
                 if (ex == 1u)
