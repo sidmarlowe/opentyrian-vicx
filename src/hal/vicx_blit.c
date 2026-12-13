@@ -285,6 +285,8 @@ void blit_flush(void)
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 8) & 0xFFu);
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 16) & 0xFFu);
     VICX_DMA_CMD = VICX_DMA_LIST;
+    if (!gameplay_active)
+        vicx_dma_wait();
 
     frame_blit_total += dma_count;
     dma_count = 0;

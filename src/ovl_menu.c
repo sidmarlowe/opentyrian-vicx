@@ -25,16 +25,17 @@ SEC_OVL_MENU static uint8_t run_list_menu(const char *header,
                                           uint8_t start_sel)
 {
     uint8_t sel = (start_sel < count) ? start_sel : 0u;
-    bool dirty = true;
+    uint8_t prev_sel = sel;
+    bool full_draw = true;
 
     sid_play_song(SONG_HIGH_SCORE);
     vicx_menu_load_pic(2u, true, true); /* pic #2: red planet + grid */
 
     for (;;)
     {
-        if (dirty)
+        if (full_draw)
         {
-            dirty = false;
+            full_draw = false;
             vicx_menu_copy_backdrop_to_screen();
             blit_begin_frame();
             tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, header);
@@ -46,6 +47,16 @@ SEC_OVL_MENU static uint8_t run_list_menu(const char *header,
             tyr_draw_text_center(160, 184, TYR_FONT_TINY, TYR_STYLE_SILVER, true,
                                  "UP/DOWN: SELECT   FIRE/SPACE: OK   STOP: BACK");
             blit_end_frame_flip();
+            prev_sel = sel;
+        }
+        else if (prev_sel != sel)
+        {
+            /* In-place 2-row update: zero backdrop copy, zero flash */
+            blit_begin_frame();
+            tyr_draw_text_center(160, (int16_t)(56 + prev_sel * 20), TYR_FONT_SMALL, TYR_STYLE_SILVER, false, items[prev_sel]);
+            tyr_draw_text_center(160, (int16_t)(56 + sel * 20),      TYR_FONT_SMALL, TYR_STYLE_GOLD,   false, items[sel]);
+            blit_end_frame_flip();
+            prev_sel = sel;
         }
 
         sys_wait_frame();
@@ -54,13 +65,11 @@ SEC_OVL_MENU static uint8_t run_list_menu(const char *header,
         {
             sel = (sel == 0u) ? (uint8_t)(count - 1u) : (uint8_t)(sel - 1u);
             sid_play_sfx(SFX_CURSOR);
-            dirty = true;
         }
         else if (nav & UI_DOWN)
         {
             sel = (uint8_t)((sel + 1u) % count);
             sid_play_sfx(SFX_CURSOR);
-            dirty = true;
         }
         else if (nav & UI_OK)
         {
@@ -335,9 +344,10 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
     sid_play_song(SONG_TITLE);
 
     uint8_t  sel = 0u;
+    uint8_t  prev_sel = 0u;
     uint16_t idle_frames = 0u;
     bool reload_title = true;
-    bool dirty = true;
+    int16_t  item_x[7];
 
     for (;;)
     {
@@ -345,12 +355,6 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
         {
             reload_title = false;
             vicx_menu_load_pic(4u, true, true); /* pic #4: Tyrian planet + pal 8 */
-            dirty = true;
-        }
-
-        if (dirty)
-        {
-            dirty = false;
             vicx_menu_copy_backdrop_to_screen();
             blit_begin_frame();
 
@@ -359,17 +363,29 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
 
             for (uint8_t i = 0; i < 7u; ++i)
             {
+                int16_t mx = (int16_t)(160 - (int16_t)(tyr_text_width(TYR_FONT_SMALL, main_items[i]) >> 1));
                 int16_t my = (int16_t)(102 + i * 13);
                 uint8_t st = (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
+                item_x[i] = mx;
                 /* Authentic OpenTyrian 4-corner dark outline behind title menu text */
-                tyr_draw_text_center(159, (int16_t)(my - 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
-                tyr_draw_text_center(161, (int16_t)(my - 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
-                tyr_draw_text_center(159, (int16_t)(my + 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
-                tyr_draw_text_center(161, (int16_t)(my + 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
-                tyr_draw_text_center(160, my, TYR_FONT_SMALL, st, false, main_items[i]);
+                tyr_draw_text((int16_t)(mx - 1), (int16_t)(my - 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
+                tyr_draw_text((int16_t)(mx + 1), (int16_t)(my - 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
+                tyr_draw_text((int16_t)(mx - 1), (int16_t)(my + 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
+                tyr_draw_text((int16_t)(mx + 1), (int16_t)(my + 1), TYR_FONT_SMALL, TYR_STYLE_SHADOW, false, main_items[i]);
+                tyr_draw_text(mx, my, TYR_FONT_SMALL, st, false, main_items[i]);
             }
             tyr_draw_text(4, 192, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "OpenTyrian VIC-X");
             blit_end_frame_flip();
+            prev_sel = sel;
+        }
+        else if (prev_sel != sel)
+        {
+            /* In-place 2-row foreground repaint (keeps outline & backdrop intact: zero flash!) */
+            blit_begin_frame();
+            tyr_draw_text(item_x[prev_sel], (int16_t)(102 + prev_sel * 13), TYR_FONT_SMALL, TYR_STYLE_SILVER, false, main_items[prev_sel]);
+            tyr_draw_text(item_x[sel],      (int16_t)(102 + sel * 13),      TYR_FONT_SMALL, TYR_STYLE_GOLD,   false, main_items[sel]);
+            blit_end_frame_flip();
+            prev_sel = sel;
         }
 
         sys_wait_frame();
@@ -389,13 +405,11 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
         {
             sel = (sel == 0u) ? 6u : (uint8_t)(sel - 1u);
             sid_play_sfx(SFX_CURSOR);
-            dirty = true;
         }
         else if (nav & UI_DOWN)
         {
             sel = (uint8_t)((sel + 1u) % 7u);
             sid_play_sfx(SFX_CURSOR);
-            dirty = true;
         }
         else if (nav & UI_OK)
         {

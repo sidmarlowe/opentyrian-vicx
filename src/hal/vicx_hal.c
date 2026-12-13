@@ -99,8 +99,9 @@ void vicx_load_palette_xram(uint32_t xram_addr)
 
 void reu_read(void *c64_dst, uint32_t xram_src, uint16_t len)
 {
-    /* Wait inline (2 instructions, zero register spills) before REU DMA */
-    while (VICX_DMA_CMD & VICX_DMA_BUSY)
+    /* Wait for any active VIC-X DMA list to fully finish across I/O cycles
+     * before starting an REU transfer on the shared XRAM/SDRAM bus. */
+    while ((VICX_DMA_CMD & VICX_DMA_BUSY) || (VICX_DMA_CMD & VICX_DMA_BUSY))
         ;
     uint16_t dst = (uint16_t)c64_dst;
     REU_C64_LO   = (uint8_t)(dst & 0xFFu);
@@ -116,7 +117,7 @@ void reu_read(void *c64_dst, uint32_t xram_src, uint16_t len)
 
 void reu_write(uint32_t xram_dst, const void *c64_src, uint16_t len)
 {
-    while (VICX_DMA_CMD & VICX_DMA_BUSY)
+    while ((VICX_DMA_CMD & VICX_DMA_BUSY) || (VICX_DMA_CMD & VICX_DMA_BUSY))
         ;
     uint16_t src = (uint16_t)c64_src;
     REU_C64_LO   = (uint8_t)(src & 0xFFu);

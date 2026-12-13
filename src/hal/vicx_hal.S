@@ -40,10 +40,14 @@ c64u_turbo_enable:
     sta 0xD031
     rts
 
-/* void vicx_dma_wait(void) */
+/* void vicx_dma_wait(void)
+ * Double-sample $D05A across consecutive 1-MHz I/O cycles so a 48-MHz CPU
+ * never slips through a brief inter-descriptor gap in VICX_DMA_LIST. */
 .global vicx_dma_wait
 vicx_dma_wait:
 1:
+    lda 0xD05A
+    bmi 1b
     lda 0xD05A
     bmi 1b
     rts
