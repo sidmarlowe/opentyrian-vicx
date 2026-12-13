@@ -665,8 +665,8 @@ void hud_draw_boss_bar(uint8_t cur_hp, uint8_t max_hp)
         hud_fill_rect(120u, 189u, bw, 5u, 60u);
 }
 
-/* Compact 4x5 HUD glyphs: 0..9, 10='F', 11='P', 12='S' (4 bits/row in bits 3..0) */
-static const uint8_t hud_tiny_glyph[13][5] = {
+/* Compact 4x5 HUD glyphs: 0..9, 10='F', 11='P', 12='S', 13='L' (4 bits/row in bits 3..0) */
+static const uint8_t hud_tiny_glyph[14][5] = {
     { 0x6, 0x9, 0x9, 0x9, 0x6 }, /* 0 */
     { 0x2, 0x6, 0x2, 0x2, 0x7 }, /* 1 */
     { 0xE, 0x1, 0x6, 0x8, 0xF }, /* 2 */
@@ -680,17 +680,19 @@ static const uint8_t hud_tiny_glyph[13][5] = {
     { 0xF, 0x8, 0xE, 0x8, 0x8 }, /* F */
     { 0xE, 0x9, 0xE, 0x8, 0x8 }, /* P */
     { 0x7, 0x8, 0x6, 0x1, 0xE }, /* S */
+    { 0x8, 0x8, 0x8, 0x8, 0xF }, /* L */
 };
 
 __attribute__((noinline))
-static void hud_draw_tiny_glyph(uint16_t x, uint8_t gid)
+void hud_draw_tiny_glyph(uint16_t x, uint8_t y, uint8_t gid)
 {
     for (uint8_t r = 0; r < 5u; ++r)
     {
         uint8_t bits = hud_tiny_glyph[gid][r];
+        uint8_t py = (uint8_t)(y + r);
         for (uint8_t c = 0; c < 4u; ++c)
         {
-            hud_fill_rect((uint16_t)(x + c), (uint16_t)(120u + r), 1u, 1u,
+            hud_fill_rect((uint16_t)(x + c), py, 1u, 1u,
                           (bits & 8u) ? 205u : HUD_OPAQUE_BLACK);
             bits <<= 1;
         }
@@ -718,7 +720,7 @@ void hud_update_fps(void)
         /* Draw static "FPS" label once inside the HUD sidebar well (x=268..314, y=118..126) */
         hud_fill_rect(270u, 119u, 43u, 7u, HUD_OPAQUE_BLACK);
         for (uint8_t k = 0; k < 3u; ++k)
-            hud_draw_tiny_glyph((uint16_t)(275u + (uint16_t)k * 5u), (uint8_t)(10u + k));
+            hud_draw_tiny_glyph((uint16_t)(275u + (uint16_t)k * 5u), 120u, (uint8_t)(10u + k));
     }
     fps_last_shown = fps;
 
@@ -728,8 +730,8 @@ void hud_update_fps(void)
         fps -= 10u;
         tens++;
     }
-    hud_draw_tiny_glyph(295u, tens);
-    hud_draw_tiny_glyph(300u, fps);
+    hud_draw_tiny_glyph(295u, 120u, tens);
+    hud_draw_tiny_glyph(300u, 120u, fps);
 }
 
 void asset_get_spr2_bank(uint8_t bank_id, spr2_bank_info_t *out)

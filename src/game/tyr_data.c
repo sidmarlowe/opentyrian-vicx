@@ -51,15 +51,23 @@ static inline bool use_ep4_db(void)
     return g_state.episode == 4u;
 }
 
-void tyr_get_level_entry(uint8_t episode, uint8_t lvl_num, tyr_level_dir_entry_t *out)
+__attribute__((noinline))
+static void read_ep_rec(void *out, uint32_t base, uint8_t ep,
+                        uint8_t idx0, uint8_t per_ep, uint16_t sz)
 {
-    if (episode < 1u || episode > 4u || lvl_num < 1u || lvl_num > TYR_LEVELS_PER_EP)
+    if (ep < 1u || ep > 4u || idx0 >= per_ep)
     {
-        memset(out, 0, sizeof(*out));
+        memset(out, 0, sz);
         return;
     }
-    uint32_t idx = ((uint32_t)(episode - 1u) * TYR_LEVELS_PER_EP) + (uint32_t)(lvl_num - 1u);
-    reu_read(out, TYR_LEVEL_DIR_XRAM + idx * sizeof(*out), sizeof(*out));
+    uint16_t flat = (uint16_t)((uint16_t)(ep - 1u) * per_ep + idx0);
+    reu_read(out, base + (uint32_t)flat * sz, sz);
+}
+
+void tyr_get_level_entry(uint8_t episode, uint8_t lvl_num, tyr_level_dir_entry_t *out)
+{
+    read_ep_rec(out, TYR_LEVEL_DIR_XRAM, episode,
+                (uint8_t)(lvl_num - 1u), TYR_LEVELS_PER_EP, sizeof(*out));
 }
 
 __attribute__((noinline))
@@ -103,24 +111,13 @@ void tyr_get_option(uint8_t id, tyr_option_t *out)
 
 void tyr_get_mission(uint8_t episode, uint8_t mission_idx, tyr_mission_t *out)
 {
-    if (episode < 1u || episode > 4u || mission_idx >= TYR_MISSIONS_PER_EP)
-    {
-        memset(out, 0, sizeof(*out));
-        return;
-    }
-    uint32_t idx = ((uint32_t)(episode - 1u) * TYR_MISSIONS_PER_EP) + mission_idx;
-    reu_read(out, TYR_MISSIONS_XRAM + idx * sizeof(*out), sizeof(*out));
+    read_ep_rec(out, TYR_MISSIONS_XRAM, episode, mission_idx, TYR_MISSIONS_PER_EP, sizeof(*out));
 }
 
 void tyr_get_cube(uint8_t episode, uint8_t cube_id_1based, tyr_cube_t *out)
 {
-    if (episode < 1u || episode > 4u || cube_id_1based < 1u || cube_id_1based > TYR_CUBES_PER_EP)
-    {
-        memset(out, 0, sizeof(*out));
-        return;
-    }
-    uint32_t idx = ((uint32_t)(episode - 1u) * TYR_CUBES_PER_EP) + (uint32_t)(cube_id_1based - 1u);
-    reu_read(out, TYR_CUBES_XRAM + idx * sizeof(*out), sizeof(*out));
+    read_ep_rec(out, TYR_CUBES_XRAM, episode,
+                (uint8_t)(cube_id_1based - 1u), TYR_CUBES_PER_EP, sizeof(*out));
 }
 
 #define TYR_SAVE_XRAM_FALLBACK 0xFE0000UL

@@ -53,6 +53,32 @@ SEC_OVL_LOADER static void init_default_player(tyr_player_t *p, uint8_t ship_id,
     p->power_speed  = (pwr.speed > 0) ? (uint8_t)pwr.speed : 2u;
     p->cash         = 0;
     p->score        = 0;
+    p->lives        = 3u;
+}
+
+SEC_OVL_LOADER static void init_sidekick(uint8_t idx, uint8_t opt_id, const tyr_player_t *p)
+{
+    g_state.sk.option[idx]   = 0u;
+    g_state.sk.wport[idx]    = 0u;
+    g_state.sk.repeat[idx]   = 0u;
+    g_state.sk.multipos[idx] = 0u;
+    g_state.sk.ani_cur[idx]  = 0u;
+    g_state.sk.refill[idx]   = 0u;
+    if (opt_id == 0u)
+        return;
+
+    tyr_option_t opt;
+    tyr_get_option(opt_id, &opt);
+    g_state.sk.option[idx]   = opt.option;
+    g_state.sk.style[idx]    = opt.tr;
+    g_state.sk.gr[idx]       = opt.gr[0];
+    g_state.sk.ani[idx]      = (opt.ani > 0u) ? opt.ani : 1u;
+    g_state.sk.wport[idx]    = opt.wport;
+    g_state.sk.wpnum[idx]    = opt.wpnum;
+    g_state.sk.ammo[idx]     = opt.ammo;
+    g_state.sk.ammo_max[idx] = opt.ammo;
+    g_state.sk.x[idx]        = (uint8_t)(p->x + (idx ? 24 : -12));
+    g_state.sk.y[idx]        = (uint8_t)(p->y + 8);
 }
 
 SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player)
@@ -229,18 +255,29 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
         g_player[0].x = g_state.two_player ? 88 : 120;
         g_player[0].y = 140;
         g_player[0].is_alive = 1u;
+        g_player[0].exploding_ticks = 0u;
+        if (g_player[0].lives == 0u)
+            g_player[0].lives = (g_state.game_mode == GMODE_STORY) ? 1u : 3u;
         if (g_state.two_player)
         {
             tyr_apply_player_loadout(&g_player[1]);
             g_player[1].x = 152;
             g_player[1].y = 140;
             g_player[1].is_alive = 1u;
+            g_player[1].exploding_ticks = 0u;
+            if (g_player[1].lives == 0u)
+                g_player[1].lives = 3u;
         }
         else
         {
             g_player[1].is_alive = 0u;
+            g_player[1].exploding_ticks = 0u;
         }
     }
+
+    /* Cache live sidekick definitions for Player 1 */
+    init_sidekick(0u, g_player[0].opt_left,  &g_player[0]);
+    init_sidekick(1u, g_player[0].opt_right, &g_player[0]);
 
     /* Configure Gameplay VRAM mode (double-buffered 264x184 + Layer 1 TILE8 HUD)
      * and load authentic gameplay/HUD Palette 5 (TYR_PIC_03_PAL). */

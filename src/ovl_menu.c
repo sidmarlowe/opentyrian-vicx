@@ -248,6 +248,7 @@ SEC_OVL_MENU static void setup_new_game(uint8_t mode, uint8_t ep, uint8_t diff)
     g_player[0].cash        = (mode == GMODE_STORY) ? (10000UL + (uint32_t)ep * 5000UL) : 0UL;
     g_player[0].score       = 0UL;
     g_player[0].is_alive    = 1u;
+    g_player[0].lives       = (mode == GMODE_STORY) ? 1u : 3u;
     tyr_apply_player_loadout(&g_player[0]);
 
     if (g_state.two_player)
@@ -258,6 +259,7 @@ SEC_OVL_MENU static void setup_new_game(uint8_t mode, uint8_t ep, uint8_t diff)
         g_player[1].front_port  = 15u; /* Vulcan Cannon for P2 */
         g_player[1].front_power = 2u;
         g_player[1].is_alive    = 1u;
+        g_player[1].lives       = 3u;
         tyr_apply_player_loadout(&g_player[1]);
     }
 }

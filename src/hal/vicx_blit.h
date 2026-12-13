@@ -113,6 +113,7 @@ void     hud_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t c
 void     hud_draw_vbar(uint16_t x, uint16_t bottom_y, uint8_t val, uint8_t max_val, uint8_t col_base);
 void     hud_update_power(uint8_t cur, uint8_t prev);
 void     hud_draw_boss_bar(uint8_t cur_hp, uint8_t max_hp);
+void     hud_draw_tiny_glyph(uint16_t x, uint8_t y, uint8_t gid);
 void     hud_update_fps(void);
 
 /* XRAM directory fetchers */

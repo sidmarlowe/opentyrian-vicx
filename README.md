@@ -4,9 +4,9 @@ A Commodore 64 Ultimate / **VIC-X** port of [OpenTyrian](https://github.com/open
 
 ## Features
 
-- **All 4 Episodes (62 Levels)** across Story (Full Game), 1P Arcade, 2P Co-op Arcade, and Super Arcade modes, with both item/enemy databases (Episodes 1–3 `tyrian.hdt` and Episode 4).
-- **Authentic 256-Color Artwork**: Original 264×184 playfield with 3-layer parallax scrolling, Layer 1 `TILE8` HUD sidebar, 24×28 background tiles, 12×14 / 24×28 sprites, explosions, and metallic bitmap fonts.
-- **Ship Upgrade Shop & Data Cubes**: Full intermission shop (ships, front/rear weapons, shields, generators), readable Data Cubes (`cubetxt1..4.dat`), and 6 persistent save slots (`TYRIAN.SAV` via UCI with XRAM fallback).
+- **All 4 Episodes (62 Levels)** across Story (Full Game), 1P Arcade, 2P Co-op Arcade, and Super Arcade modes, with both item/enemy databases (Episodes 1–3 `tyrian.hdt` and Episode 4), live left/right sidekicks, rear weapon mode switching, and authentic lives/respawn/Game Over flow.
+- **Authentic 256-Color Artwork**: Original 264×184 playfield with 3-layer parallax scrolling, Layer 1 `TILE8` HUD sidebar (live Score, Lives, Shield/Armor/Power gauges, Front/Rear weapon power bars, Rear Mode LEDs, Boss HP bar, and FPS readout), 24×28 background tiles, 12×14 / 24×28 sprites, explosions, and metallic bitmap fonts.
+- **Ship Upgrade Shop & Data Cubes**: Full intermission shop (ships, front/rear weapons, left/right sidekicks, shields, generators), readable Data Cubes (`cubetxt1..4.dat`), and 6 persistent save slots (`TYRIAN.SAV` via UCI with XRAM fallback).
 - **SID Music & Synthesized SFX**: Offline OPL2-to-SID converter (`tools/lds2sid.py`) for all 41 `music.mus` tracks, 50 Hz IRQ-driven streamer with Single-SID (`$D400`) default and optional Dual-SID (`$D400` + `$D420`) mode, 29 synthesized SID SFX patches (zero `$D418` digis), and an interactive **Jukebox** with real-time 6-voice visualizer.
 - **Destruct! Minigame**: Scorched-Earth artillery game with 5 modes (`5-Card War`, `Traditional`, `Heli Assault`, `Heli Defense`, `Outgunned`), 1P vs CPU AI or 2P head-to-head, 10 weapons, wind/gravity fixed-point ballistics, and destructible 320×200 terrain.
 - **Extras & Demos**: Tear-free scrolling Credits (`tyrian.cdt`), full-screen 111-frame Episode 3 Ending FMV (`tyrend.anm`), and authentic `demo.1..5` playback (both via menu and Title Screen idle attract mode).
@@ -25,8 +25,8 @@ A Commodore 64 Ultimate / **VIC-X** port of [OpenTyrian](https://github.com/open
 | Context | Port 2 Joystick | Keyboard |
 |---|---|---|
 | **Menus / Shop** | Up/Down/Left/Right, Fire | `W`/`A`/`S`/`D`, `SPACE` or `RETURN` (OK), `RUN/STOP` (Back) |
-| **Gameplay (1P)** | Move & Fire | `SPACE` or `RETURN` (Fire), `RUN/STOP` (Exit to Menu/Shop) |
-| **Gameplay (2P)** | Port 2 = P1, Port 1 = P2 | `RUN/STOP` (Exit) |
+| **Gameplay (1P)** | Move & Fire | `SPACE` or `RETURN` (Fire), `F1` (Toggle Rear Weapon Mode), `RUN/STOP` (Exit to Menu/Shop) |
+| **Gameplay (2P)** | Port 2 = P1, Port 1 = P2 | `F1` (Toggle P1 Rear Mode), `RUN/STOP` (Exit) |
 | **Destruct!** | L/R: Aim, U/D: Power, Fire: Shoot (Port 1 = P2 in 2P) | `W`/`A`/`S`/`D`, `SPACE`/`RETURN` (Shoot), `F1` (Next Unit), `F3` (Next Weapon), `RUN/STOP` (Back) |
 | **Jukebox** | Up/Down: Track, Fire: Play, L/R: Single/Dual SID | `W`/`S`, `SPACE`/`RETURN`, `A`/`D`, `RUN/STOP` (Exit) |
 

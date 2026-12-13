@@ -265,10 +265,12 @@ typedef struct {
     int16_t  ex, ey;
     int8_t   exc, eyc;
     int8_t   exca, eyca;
-    int8_t   excc, eycc;
-    int8_t   exccw, eyccw;
-    uint8_t  exccwmax, eyccwmax;
-    int8_t   exccadd, eyccadd;
+    int8_t   excc, exccw;
+    uint8_t  exccwmax;
+    int8_t   exccadd;
+    int8_t   eycc, eyccw;
+    uint8_t  eyccwmax;
+    int8_t   eyccadd;
     int8_t   exrev, eyrev;
     int8_t   fixedmovey;
     uint8_t  armorleft;
@@ -351,6 +353,8 @@ typedef struct {
     uint8_t  shield_wait;
     uint8_t  invuln;
     uint8_t  is_alive;
+    uint8_t  lives;
+    uint8_t  exploding_ticks;
     uint8_t  ship_id;
     uint16_t ship_gr;
     uint8_t  shield_id;
@@ -372,6 +376,24 @@ typedef struct {
     uint32_t cash;
     uint32_t score;
 } tyr_player_t;
+
+/* Live sidekick Structure-of-Arrays (2 slots: 0=left, 1=right) for compact 6502 indexing */
+typedef struct {
+    uint8_t  x[2];
+    uint8_t  y[2];
+    uint16_t gr[2];
+    uint16_t wpnum[2];
+    uint8_t  option[2];     /* >0 = active sprite (1=loop ani, 2=fire ani) */
+    uint8_t  style[2];      /* opt.tr: 0=wing, 1=trail, 2=front, 3/4=orbit */
+    uint8_t  wport[2];      /* >0 = fires wpnum */
+    uint8_t  ani[2];
+    uint8_t  ani_cur[2];
+    uint8_t  repeat[2];
+    uint8_t  multipos[2];
+    uint8_t  ammo[2];
+    uint8_t  ammo_max[2];
+    uint8_t  refill[2];
+} tyr_sidekicks_t;
 
 typedef struct {
     uint8_t  episode;       /* 1..4 */
@@ -428,6 +450,9 @@ typedef struct {
     uint8_t  demo_mode;
     uint8_t  demo_num;
     uint8_t  demo_song;
+
+    /* Live sidekicks for Player 1 (opt_left, opt_right) */
+    tyr_sidekicks_t sk;
 } tyr_game_state_t;
 
 /* SID music directory entry packed in XRAM (40 bytes) */
