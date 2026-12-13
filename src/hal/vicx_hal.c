@@ -42,6 +42,7 @@ __attribute__((noinline))
 void vicx_dma_run0(uint8_t op, uint8_t flags, uint32_t src, uint32_t dst,
                    uint16_t len, uint8_t fill)
 {
+    VICX_IRQ_EN = 0u;
     vicx_dma_wait();
     vicx_p0_set(VICX_DMADESC, VICX_STEP_1);
     VICX_P0_DATA = op;
@@ -63,6 +64,7 @@ void vicx_dma_run0(uint8_t op, uint8_t flags, uint32_t src, uint32_t dst,
     VICX_P0_DATA = VICX_DMA_NONE;
     VICX_DMA_CMD = 0u;
     vicx_dma_wait();
+    VICX_IRQ_EN = 0x04u;
 }
 
 void vicx_dma_copy_xram_to_vram(uint32_t xram_src, uint32_t vram_dst, uint16_t len)
@@ -105,13 +107,13 @@ void vicx_load_palette_xram(uint32_t xram_addr)
 __attribute__((noinline))
 static void reu_xfer(uint16_t c64_addr, uint32_t xram_addr, uint16_t len, uint8_t cmd)
 {
-    /* Wait for 8 consecutive non-busy $D05A reads (~8 us) before starting REU
-     * on the shared XRAM/SDRAM bus. Kept inline so reu_xfer() stays a leaf
-     * function for llvm-mos IPRA (saves ~1.8 KB across all reu_read callers). */
-    for (uint8_t k = 8u; k != 0u; )
+    /* Mask VIC-X frame IRQ via $D049 (stays pure C leaf for llvm-mos IPRA!)
+     * and wait for 32 consecutive non-busy $D05A reads before REU access. */
+    VICX_IRQ_EN = 0u;
+    for (uint8_t k = 32u; k != 0u; )
     {
         if (VICX_DMA_CMD & VICX_DMA_BUSY)
-            k = 8u;
+            k = 32u;
         else
             --k;
     }
@@ -124,6 +126,7 @@ static void reu_xfer(uint16_t c64_addr, uint32_t xram_addr, uint16_t len, uint8_
     REU_LEN_HI   = (uint8_t)(len >> 8);
     REU_CTRL     = 0x00;
     REU_CMD      = cmd;
+    VICX_IRQ_EN  = 0x04u;
 }
 
 void reu_read(void *c64_dst, uint32_t xram_src, uint16_t len)

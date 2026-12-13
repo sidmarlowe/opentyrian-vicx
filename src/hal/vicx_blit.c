@@ -122,7 +122,6 @@ void vicx_enter_gameplay_state(void)
     cur_list_vram = VRAM_DMALIST;
     cur_batch_max = DMA_BATCH_MAX;
     init_vram_dmalist(VRAM_DMALIST, DMA_BATCH_MAX);
-    init_vram_dmalist(VRAM_DMALIST1, DMA_BATCH_MAX);
     fps_start_irq = irq_frames;
     fps_frames = 0;
     fps_last_shown = 0xFFu;
@@ -220,7 +219,10 @@ void blit_flush(void)
     /* Append terminator descriptor (op = $FF stops VICX_DMA_LIST) */
     *dma_ptr = VICX_DMA_NONE;
 
-    /* Ensure any previous DMA list has finished before overwriting VRAM_DMALIST */
+    /* Run upload + DMA list synchronously with VIC-X frame IRQ masked ($D049;
+     * pending IRQ stays latched in $D04A and services SID immediately on restore)
+     * so neither IRQ register access nor a subsequent flush can collide with DMA. */
+    VICX_IRQ_EN = 0u;
     vicx_dma_wait();
 
     /* 2D copy ONLY bytes +0..+18 (19 B/desc, stride 32) from C64 RAM -> VRAM_DMALIST.
@@ -250,17 +252,14 @@ void blit_flush(void)
     VICX_DMA_CMD = 0;
     vicx_dma_wait();
 
-    /* Point VICX_DMALIST ($2085C) at cur_list_vram and run asynchronously.
-     * reu_read()/reu_write() and blit_end_frame_finish() call vicx_dma_wait(). */
+    /* Point VICX_DMALIST ($2085C) at cur_list_vram and wait synchronously until done. */
     vicx_p0_set(VICX_DMALIST, VICX_STEP_1);
     VICX_P0_DATA = (uint8_t)(cur_list_vram & 0xFFu);
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 8) & 0xFFu);
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 16) & 0xFFu);
     VICX_DMA_CMD = VICX_DMA_LIST;
-    if (cur_double_buf == 1u)
-        cur_list_vram ^= (VRAM_DMALIST ^ VRAM_DMALIST1);
-    else
-        vicx_dma_wait();
+    vicx_dma_wait();
+    VICX_IRQ_EN = 0x04u;
 
     frame_blit_total += dma_count;
     dma_count = 0;

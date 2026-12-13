@@ -289,7 +289,6 @@ SEC_OVL_PLAY static void draw_bg_layer(uint8_t layer)
         y_ofs = (int16_t)g_state.back_pos2;
         if (g_state.bg2_over != 2u)
         {
-            blit_flush(); /* overlap BG1/ground DMA with BG2 CPU loop (zero reu_read) */
             if (g_state.bg3_over <= 2u && (strip_flags[2] & 2u) != 0u)
             {
                 check3 = true;
@@ -2477,10 +2476,6 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         /* Top enemies (slots 50..74) when !top_enemy_over */
         if (!fx.top_enemy_over)
             update_and_draw_enemies(50u);
-
-        /* Flush BG2/BG3 + enemies asynchronously so VIC-X DMA runs 100% in parallel
-         * with zero-REU shot, collision, ship, sidekick, and explosion CPU work! */
-        blit_flush();
 
         /* Player shots & Enemy shots */
         update_and_draw_pshots();
