@@ -390,7 +390,7 @@ typedef struct {
 typedef struct {
     uint8_t  x[2];
     uint8_t  y[2];
-    uint16_t gr[2];
+    uint16_t gr[40];        /* [0..19] = left sidekick, [20..39] = right sidekick */
     uint16_t wpnum[2];
     uint8_t  option[2];     /* >0 = active sprite (1=loop ani, 2=fire ani) */
     uint8_t  style[2];      /* opt.tr: 0=wing, 1=trail, 2=front, 3/4=orbit */

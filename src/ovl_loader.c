@@ -70,8 +70,8 @@ SEC_OVL_LOADER static void init_sidekick(uint8_t idx, uint8_t opt_id, const tyr_
     tyr_get_option(opt_id, &opt);
     g_state.sk.option[idx]   = opt.option;
     g_state.sk.style[idx]    = opt.tr;
-    g_state.sk.gr[idx]       = opt.gr[0];
-    g_state.sk.ani[idx]      = (opt.ani > 0u) ? opt.ani : 1u;
+    memcpy(&g_state.sk.gr[idx ? 20u : 0u], opt.gr, sizeof(opt.gr));
+    g_state.sk.ani[idx]      = (opt.ani > 0u && opt.ani <= 20u) ? opt.ani : 1u;
     g_state.sk.wport[idx]    = opt.wport;
     g_state.sk.wpnum[idx]    = opt.wpnum;
     g_state.sk.x[idx]        = (uint8_t)(p->x + (idx ? 24 : -12));

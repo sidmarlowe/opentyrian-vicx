@@ -415,8 +415,12 @@ SEC_OVL_PLAY static uint8_t div20_u8(uint8_t v)
 }
 
 __attribute__((noinline))
-SEC_OVL_PLAY static bool link_group_match(uint8_t lj, uint8_t link_id)
+SEC_OVL_PLAY static bool link_group_match(uint8_t lj, uint8_t link_id, bool exact_ok)
 {
+    if (link_id == 0u || link_id == 255u)
+        return false;
+    if (exact_ok && (lj == link_id || (link_id >= 100u && (uint8_t)(link_id - 100u) == lj)))
+        return true;
     return lj > 40u && lj <= link_id && div20_u8(lj) == div20_u8(link_id);
 }
 
@@ -805,10 +809,11 @@ SEC_OVL_PLAY static void apply_enemy_event(void)
     }
 }
 
+static const uint8_t rng4[4] = { 25u, 0u, 50u, 75u };
+
 __attribute__((noinline))
 SEC_OVL_PLAY static void spawn_custom_enemy(void)
 {
-    static const uint8_t rng4[4] = { 25u, 0u, 50u, 75u };
     uint16_t cgr   = (uint16_t)cur_ev.eventdat;
     uint8_t  cbank = (uint8_t)cur_ev.eventdat3;
     uint8_t  carm  = (uint8_t)cur_ev.eventdat6;
@@ -900,10 +905,8 @@ SEC_OVL_PLAY static void process_events(void)
         {
             static const int8_t dx4[4] = { 0, 24,   0,  24 };
             static const int8_t dy4[4] = { 0,  0, -28, -28 };
-            uint8_t rng = 25u;
-            if (cur_ev.eventdat6 == 2)      rng = 0u;
-            else if (cur_ev.eventdat6 == 3) rng = 50u;
-            else if (cur_ev.eventdat6 == 4) rng = 75u;
+            uint8_t r6  = (uint8_t)(cur_ev.eventdat6 - 1);
+            uint8_t rng = (r6 < 4u) ? rng4[r6] : 25u;
             cur_ev.eventdat6 = 0;
             #pragma clang loop unroll(disable)
             for (uint8_t q = 0; q < 4u; ++q)
@@ -1357,11 +1360,8 @@ SEC_OVL_PLAY static void handle_enemy_hit(uint8_t i, tyr_enemy_t *e,
                 if (g_enemy_avail[j] == 1u)
                     continue;
                 uint8_t lj = ej->linknum;
-                bool match = (j == i) ||
-                    (link_id != 255u && link_id != 0u &&
-                     ((ej->edlevel > 0 && lj == link_id) ||
-                      link_group_match(lj, link_id)));
-                if (!match)
+                if (j != i &&
+                    !link_group_match(lj, link_id, ej->edlevel > 0))
                     continue;
 
                 ej->flags ^= ENF_EDAMAGED;
@@ -1403,12 +1403,8 @@ SEC_OVL_PLAY static void handle_enemy_hit(uint8_t i, tyr_enemy_t *e,
         if (g_enemy_avail[j] == 1u)
             continue;
         uint8_t lj = ej->linknum;
-        bool match = (j == i) || (link_id == 254u) ||
-            (link_id != 255u && link_id != 0u &&
-             (lj == link_id ||
-              (link_id >= 100u && (uint8_t)(link_id - 100u) == lj) ||
-              link_group_match(lj, link_id)));
-        if (!match)
+        if (j != i && link_id != 254u &&
+            !link_group_match(lj, link_id, true))
             continue;
 
         uint16_t jdie    = ej->enemydie;
@@ -1525,17 +1521,15 @@ SEC_OVL_PLAY static void equip_live_sidekick(uint8_t opt_id)
     g_player[0].opt_right = opt_id;
     tyr_get_option(opt_id, &tmp_u.opt);
     memset(&g_state.sk, 0, sizeof(g_state.sk));
-    uint8_t ani = (tmp_u.opt.ani > 0u) ? tmp_u.opt.ani : 1u;
+    uint8_t ani = (tmp_u.opt.ani > 0u && tmp_u.opt.ani <= 20u) ? tmp_u.opt.ani : 1u;
     #pragma clang loop unroll(disable)
-    for (uint8_t k = 0; k < 2u; ++k)
-    {
-        g_state.sk.option[k] = tmp_u.opt.option;
-        g_state.sk.style[k]  = tmp_u.opt.tr;
-        g_state.sk.gr[k]     = tmp_u.opt.gr[0];
-        g_state.sk.ani[k]    = ani;
-        g_state.sk.wport[k]  = tmp_u.opt.wport;
-        g_state.sk.wpnum[k]  = tmp_u.opt.wpnum;
-    }
+    for (uint8_t i = 0; i < 20u; ++i)
+        g_state.sk.gr[i] = g_state.sk.gr[i + 20u] = tmp_u.opt.gr[i];
+    g_state.sk.option[0] = g_state.sk.option[1] = tmp_u.opt.option;
+    g_state.sk.style[0]  = g_state.sk.style[1]  = tmp_u.opt.tr;
+    g_state.sk.ani[0]    = g_state.sk.ani[1]    = ani;
+    g_state.sk.wport[0]  = g_state.sk.wport[1]  = tmp_u.opt.wport;
+    g_state.sk.wpnum[0]  = g_state.sk.wpnum[1]  = tmp_u.opt.wpnum;
 }
 
 __attribute__((noinline))
@@ -1829,24 +1823,34 @@ SEC_OVL_PLAY static void step_one_sidekick(uint8_t k, bool firing)
 
     if (g_state.sk.repeat[k] > 0u)
         g_state.sk.repeat[k]--;
+    uint8_t amax = g_state.sk.ani[k];
     if (firing && wp > 0u && g_state.sk.repeat[k] == 0u)
     {
         fire_sx = (int16_t)sx;
         fire_sy = (int16_t)sy - 8;
         fire_weapon_id(NULL, g_state.sk.wpnum[k],
                        &g_state.sk.repeat[k], &g_state.sk.multipos[k]);
+        if (opt == 2u && amax > 1u)
+            g_state.sk.ani_cur[k] = 1u;
     }
 
-    uint16_t gr = g_state.sk.gr[k];
-    if (opt > 0u && gr > 0u)
+    if (opt > 0u)
     {
-        if (opt == 1u && g_state.sk.ani[k] > 1u && ++g_state.sk.ani_cur[k] >= g_state.sk.ani[k])
-            g_state.sk.ani_cur[k] = 0u;
-        gr = (uint16_t)(gr + g_state.sk.ani_cur[k]);
-        if (st == 1u || st == 2u)
-            blit_sprite2x2_bank((int16_t)sx - 6, (int16_t)sy, &g_state.bank_powerups, gr);
-        else
-            blit_sprite2((int16_t)sx, (int16_t)sy, asset_get_spr2_addr(&g_state.bank_ships, gr));
+        uint8_t ac = g_state.sk.ani_cur[k];
+        uint16_t gr = g_state.sk.gr[(uint8_t)(ac + (k ? 20u : 0u))];
+        if ((opt == 1u || ac > 0u) && amax > 1u)
+        {
+            if (++ac >= amax)
+                ac = 0u;
+            g_state.sk.ani_cur[k] = ac;
+        }
+        if (gr > 0u)
+        {
+            if (st == 1u || st == 2u)
+                blit_sprite2x2_bank((int16_t)sx - 6, (int16_t)sy, &g_state.bank_powerups, gr);
+            else
+                blit_sprite2((int16_t)sx, (int16_t)sy, asset_get_spr2_addr(&g_state.bank_ships, gr));
+        }
     }
 }
 
@@ -2349,14 +2353,13 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
 
         if (g_state.two_player && g_player[1].is_alive)
         {
-            tyr_player_t *p2 = &g_player[1];
             uint8_t j2 = joy_read(1u);
             int8_t dx2, dy2;
             joy_to_delta(j2, &dx2, &dy2);
-            step_player_ship(p2, dx2, dy2);
+            step_player_ship(&g_player[1], dx2, dy2);
             if (j2 & JOY_FIRE)
-                fire_weapon_port(p2, p2->front_port, p2->front_power, 0u,
-                                 &p2->front_repeat, &p2->front_multipos);
+                fire_weapon_port(&g_player[1], g_player[1].front_port, g_player[1].front_power, 0u,
+                                 &g_player[1].front_repeat, &g_player[1].front_multipos);
         }
 
         /* Handle player death explosions, Arcade respawn, and Game Over */
