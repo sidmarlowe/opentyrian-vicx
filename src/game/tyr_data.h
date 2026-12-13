@@ -34,7 +34,6 @@ extern uint8_t          g_map3_strip[9][15];
 extern tyr_event_t      g_event_win[TYR_EVENT_WIN_SIZE];
 
 /* XRAM Database accessors (automatically choose Ep 1-3 vs Ep 4 DB) */
-void     tyr_get_level_entry(uint8_t episode, uint8_t lvl_num, tyr_level_dir_entry_t *out);
 void     tyr_get_weapon(uint16_t id, tyr_weapon_t *out);
 void     tyr_get_weapon_port(uint8_t id, tyr_weapon_port_t *out);
 void     tyr_get_ship(uint8_t id, tyr_ship_t *out);
@@ -44,15 +43,11 @@ void     tyr_get_option(uint8_t id, tyr_option_t *out);
 void     tyr_get_enemy_def(uint16_t id, tyr_enemy_def_t *out);
 uint16_t tyr_get_enemy_graphic(uint16_t enemy_type, uint8_t cycle_1based);
 
-/* Episode mission & Data Cube accessors */
+/* Episode mission accessor */
 void     tyr_get_mission(uint8_t episode, uint8_t mission_idx, tyr_mission_t *out);
-void     tyr_get_cube(uint8_t episode, uint8_t cube_id_1based, tyr_cube_t *out);
 
 /* Save / Load persistence (UCI TYRIAN.SAV + XRAM fallback) */
-void     tyr_save_init(void);
 bool     tyr_save_commit(void);
-void     tyr_save_to_slot(uint8_t slot);
-bool     tyr_load_from_slot(uint8_t slot);
 void     tyr_apply_player_loadout(tyr_player_t *p);
 
 /* Sliding event window (fetches 32 events at a time from XRAM) */
@@ -70,8 +65,11 @@ uint8_t  tyr_rand_mod(uint8_t mod);
 int8_t   tyr_sin8(uint8_t angle);
 int8_t   tyr_cos8(uint8_t angle);
 
-/* Authentic demo.1..5 keystream playback */
-void     tyr_demo_init(uint32_t xram_pos, uint16_t len);
+/* Authentic demo.1..5 keystream playback state */
+extern uint32_t g_demo_pos;
+extern uint16_t g_demo_rem;
+extern uint16_t g_demo_wait;
+extern uint8_t  g_demo_keys;
 bool     tyr_demo_step(int8_t *dx, int8_t *dy, bool *firing);
 
 #endif /* GAME_TYR_DATA_H */

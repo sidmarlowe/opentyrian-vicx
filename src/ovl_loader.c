@@ -63,7 +63,6 @@ SEC_OVL_LOADER static void init_sidekick(uint8_t idx, uint8_t opt_id, const tyr_
     g_state.sk.repeat[idx]   = 0u;
     g_state.sk.multipos[idx] = 0u;
     g_state.sk.ani_cur[idx]  = 0u;
-    g_state.sk.refill[idx]   = 0u;
     if (opt_id == 0u)
         return;
 
@@ -75,14 +74,37 @@ SEC_OVL_LOADER static void init_sidekick(uint8_t idx, uint8_t opt_id, const tyr_
     g_state.sk.ani[idx]      = (opt.ani > 0u) ? opt.ani : 1u;
     g_state.sk.wport[idx]    = opt.wport;
     g_state.sk.wpnum[idx]    = opt.wpnum;
-    g_state.sk.ammo[idx]     = opt.ammo;
-    g_state.sk.ammo_max[idx] = opt.ammo;
     g_state.sk.x[idx]        = (uint8_t)(p->x + (idx ? 24 : -12));
     g_state.sk.y[idx]        = (uint8_t)(p->y + 8);
 }
 
+#define TYR_SAVE_XRAM_FALLBACK 0xFE0000UL
+
 SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player)
 {
+    /* Special mode: episode == 0xFF initializes persistent save/options at boot */
+    if (episode == 0xFFu)
+    {
+        memset(&g_save, 0, sizeof(g_save));
+        if (uci_load_file("TYRIAN.SAV", &g_save, sizeof(g_save)) && g_save.magic == TYR_SAVE_MAGIC)
+            return true;
+        reu_read(&g_save, TYR_SAVE_XRAM_FALLBACK, sizeof(g_save));
+        if (g_save.magic == TYR_SAVE_MAGIC)
+            return true;
+
+        memset(&g_save, 0, sizeof(g_save));
+        g_save.magic          = TYR_SAVE_MAGIC;
+        g_save.music_on       = 1u;
+        g_save.sfx_on         = 1u;
+        g_save.dual_sid       = 0u;
+        g_save.detail_level   = 2u;
+        g_save.high_scores[0] = 50000UL;
+        g_save.high_scores[1] = 40000UL;
+        g_save.high_scores[2] = 30000UL;
+        g_save.high_scores[3] = 20000UL;
+        return true;
+    }
+
     /* Special mode: episode == 0 loads authentic demo.1..5 (lvl_num = 1..5) */
     if (episode == 0u)
     {
@@ -120,7 +142,18 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
         g_state.demo_mode  = 1u;
         g_state.demo_song  = (hdr[29] > 0u) ? (uint8_t)(hdr[29] - 1u) : 0u;
         tyr_srand(0x1995u);
-        tyr_demo_init(demo_xram[di] + 30u, (uint16_t)(demo_len[di] - 30u));
+        g_demo_pos  = demo_xram[di] + 30u;
+        g_demo_rem  = (uint16_t)(demo_len[di] - 30u);
+        g_demo_keys = 0u;
+        g_demo_wait = 0u;
+        if (g_demo_rem >= 2u)
+        {
+            uint8_t w[2];
+            reu_read(w, g_demo_pos, 2u);
+            g_demo_pos += 2u;
+            g_demo_rem -= 2u;
+            g_demo_wait = (uint16_t)(((uint16_t)w[0] << 8) | w[1]);
+        }
     }
     else
     {
@@ -128,7 +161,12 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
     }
 
     tyr_level_dir_entry_t lv;
-    tyr_get_level_entry(episode, lvl_num, &lv);
+    if (episode < 1u || episode > 4u || lvl_num < 1u || lvl_num > TYR_LEVELS_PER_EP)
+        return false;
+    {
+        uint16_t flat = (uint16_t)((uint16_t)(episode - 1u) * TYR_LEVELS_PER_EP + (uint8_t)(lvl_num - 1u));
+        reu_read(&lv, TYR_LEVEL_DIR_XRAM + (uint32_t)flat * sizeof(lv), sizeof(lv));
+    }
     if (!lv.valid)
         return false;
 

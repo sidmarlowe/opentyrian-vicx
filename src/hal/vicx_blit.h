@@ -75,6 +75,7 @@ void     vicx_mode_gameplay(uint32_t hud_map_xram, uint32_t hud_tiles_xram);
 void     vicx_menu_load_pic(uint8_t pic_id_1based, bool to_backdrop, bool load_pal);
 void     vicx_menu_copy_backdrop_to_screen(void);
 void     vicx_fade_palette_xram(uint32_t pal_xram, uint8_t steps, bool fade_in);
+void     vicx_pal_filter(uint32_t pal_xram, int8_t hue, int8_t bright);
 
 /* Frame & batch lifecycle */
 void     blit_begin_frame(void);
@@ -114,6 +115,7 @@ void     hud_draw_vbar(uint16_t x, uint16_t bottom_y, uint8_t val, uint8_t max_v
 void     hud_update_power(uint8_t cur, uint8_t prev);
 void     hud_draw_boss_bar(uint8_t cur_hp, uint8_t max_hp);
 void     hud_draw_tiny_glyph(uint16_t x, uint8_t y, uint8_t gid);
+void     hud_draw_u32(uint16_t x, uint8_t y, uint32_t val);
 void     hud_update_fps(void);
 
 /* XRAM directory fetchers */

@@ -27,14 +27,13 @@ extern uint8_t ovl_play_mission(void);
 extern uint8_t ovl_destruct_run(void);
 extern uint8_t ovl_extras_run(uint8_t mode);
 
-static void halt_msg(const char *line1, const char *line2)
+__attribute__((noinline))
+static void halt_msg(const char *msg)
 {
     sid_stop_song();
     VICX_CTRL = 0;
     c64_cls(0, 1);
-    c64_print(2, 10, line1);
-    if (line2)
-        c64_print(2, 12, line2);
+    c64_print(2, 10, msg);
     for (;;)
         ;
 }
@@ -43,18 +42,21 @@ __attribute__((noinline))
 static void must_ovl(ovl_id_t id)
 {
     if (!ovl_load(id))
-        halt_msg("OVERLAY LOAD FAILED", "CHECK OPENTYRIAN.REU");
+        halt_msg("OVERLAY LOAD ERROR");
 }
 
 #if defined(TYR_BOOT_SHOP) || defined(TYR_BOOT_PLAY)
 #ifndef TYR_BOOT_EP
 #define TYR_BOOT_EP 1u
 #endif
+#ifndef TYR_BOOT_MISSION
+#define TYR_BOOT_MISSION 0u
+#endif
 static void init_quick_start(void)
 {
     memset(&g_player[0], 0, sizeof(g_player[0]));
     g_state.episode     = TYR_BOOT_EP;
-    g_state.mission_idx = 0u;
+    g_state.mission_idx = TYR_BOOT_MISSION;
     g_state.difficulty  = 2u;
     g_state.game_mode   = GMODE_STORY;
     g_state.two_player  = 0u;
@@ -74,28 +76,27 @@ int main(void)
     c64_cls(0, 1);
     c64_print(2, 1, "OPENTYRIAN VIC-X");
 
-    if (!vicx_detect())
-        halt_msg("VIC-X HARDWARE NOT DETECTED", "RUN ON VIC-X CORE OR VICE -VICX");
-
-    if ((VICX_CAP_FEAT & (VICX_FEAT_BITMAP | VICX_FEAT_BLITTER | VICX_FEAT_TILES)) !=
+    if (!vicx_detect() ||
+        (VICX_CAP_FEAT & (VICX_FEAT_BITMAP | VICX_FEAT_BLITTER | VICX_FEAT_TILES)) !=
         (VICX_FEAT_BITMAP | VICX_FEAT_BLITTER | VICX_FEAT_TILES))
-        halt_msg("VIC-X MISSING REQUIRED FEATURES", "NEEDS BITMAP + TILES + BLITTER");
+        halt_msg("VIC-X HARDWARE REQUIRED");
 
     if (VICX_CAP_XRAM < 16)
-        halt_msg("16 MB REU (XRAM) REQUIRED", "ENABLE 16 MB REU AND RESTART");
+        halt_msg("16 MB REU REQUIRED");
 
     c64u_turbo_enable();
 
     if (!reu_check_sig(REU_SIG))
     {
-        c64_print(2, 3, "LOADING OPENTYRIAN.REU VIA UCI...");
+        c64_print(2, 3, "LOADING OPENTYRIAN.REU...");
         if (!uci_load_reu("opentyrian.reu", REU_SIG))
-            halt_msg("OPENTYRIAN.REU NOT LOADED", "ENABLE UCI OR PRELOAD 16 MB REU");
+            halt_msg("OPENTYRIAN.REU NOT LOADED");
     }
 
     sys_init();
     tyr_srand(0x1995u);
-    tyr_save_init();
+    must_ovl(OVL_ID_LOADER);
+    (void)ovl_loader_load_level(0xFFu, 0u, false); /* Initialize g_save via UCI / XRAM */
     c64_cls(0, 1); /* clear boot banner so VIC-II text never peeks through color 0 */
     sid_init();
 
@@ -144,7 +145,7 @@ int main(void)
 
             must_ovl(OVL_ID_LOADER);
             if (!ovl_loader_load_level(g_state.episode, m.lvl_file_num, false))
-                halt_msg("LEVEL LOAD FAILED", "CHECK LEVEL DATA");
+                halt_msg("LEVEL LOAD ERROR");
 
             must_ovl(OVL_ID_PLAY);
             sid_play_song(m.song_id);

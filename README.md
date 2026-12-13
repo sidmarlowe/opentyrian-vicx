@@ -4,8 +4,8 @@ A Commodore 64 Ultimate / **VIC-X** port of [OpenTyrian](https://github.com/open
 
 ## Features
 
-- **All 4 Episodes (62 Levels)** across Story (Full Game), 1P Arcade, 2P Co-op Arcade, and Super Arcade modes, with both item/enemy databases (Episodes 1–3 `tyrian.hdt` and Episode 4), live left/right sidekicks, rear weapon mode switching, and authentic lives/respawn/Game Over flow.
-- **Authentic 256-Color Artwork**: Original 264×184 playfield with 3-layer parallax scrolling, Layer 1 `TILE8` HUD sidebar (live Score, Lives, Shield/Armor/Power gauges, Front/Rear weapon power bars, Rear Mode LEDs, Boss HP bar, and FPS readout), 24×28 background tiles, 12×14 / 24×28 sprites, explosions, and metallic bitmap fonts.
+- **All 4 Episodes (62 Levels)** across Story (Full Game), 1P Arcade, 2P Co-op Arcade, and Super Arcade modes, with both item/enemy databases (Episodes 1–3 `tyrian.hdt` and Episode 4), live left/right sidekicks, rear weapon mode switching, authentic lives/respawn/Game Over flow, custom-graphic spawns (`case 49–52`), boss-wave progression & countdown events, and in-level radio warning banners.
+- **Authentic 256-Color Artwork & Hardware FX**: Original 264×184 playfield with 3-layer parallax scrolling, Layer 1 `TILE8` HUD sidebar (live Score, Lives, Shield/Armor/Power gauges, Front/Rear weapon power bars, Rear Mode LEDs, Boss HP bar, and FPS readout), VIC-X hardware palette color filters/lightning flashes (`case 44`) and environment/weather smoothies (`case 64`), end-of-level ship warp-out, 24×28 background tiles, 12×14 / 24×28 sprites, explosions, and metallic bitmap fonts.
 - **Ship Upgrade Shop & Data Cubes**: Full intermission shop (ships, front/rear weapons, left/right sidekicks, shields, generators), readable Data Cubes (`cubetxt1..4.dat`), and 6 persistent save slots (`TYRIAN.SAV` via UCI with XRAM fallback).
 - **SID Music & Synthesized SFX**: Offline OPL2-to-SID converter (`tools/lds2sid.py`) for all 41 `music.mus` tracks, 50 Hz IRQ-driven streamer with Single-SID (`$D400`) default and optional Dual-SID (`$D400` + `$D420`) mode, 29 synthesized SID SFX patches (zero `$D418` digis), and an interactive **Jukebox** with real-time 6-voice visualizer.
 - **Destruct! Minigame**: Scorched-Earth artillery game with 5 modes (`5-Card War`, `Traditional`, `Heli Assault`, `Heli Defense`, `Outgunned`), 1P vs CPU AI or 2P head-to-head, 10 weapons, wind/gravity fixed-point ballistics, and destructible 320×200 terrain.
@@ -15,7 +15,7 @@ A Commodore 64 Ultimate / **VIC-X** port of [OpenTyrian](https://github.com/open
 ## Target Hardware
 
 - **VIC-X v1** graphics extension (128 KB VRAM, 320×200 256-color palette, 2D DMA blitter with VRAM descriptor lists, tile/bitmap layers).
-- **16 MB REU (XRAM)** holding all pre-decoded artwork, level maps, databases, streamed SID audio, ending FMV frames, and 6 swappable 20 KB code overlays (`$5000–$9FFF`).
+- **16 MB REU (XRAM)** holding all pre-decoded artwork, level maps, databases, streamed SID audio, ending FMV frames, and 6 swappable 21.75 KB code overlays (`$4B00–$9FFF`).
 - **C64 Ultimate Turbo** (`$D031` / `$D030`) for full-speed gameplay.
 - **SID** (`$D400`), with optional **Dual-SID** (`$D420`) toggleable in Options or Jukebox.
 - **Ultimate Command Interface (UCI)** for auto-loading `opentyrian.reu` and persisting `TYRIAN.SAV`.

@@ -169,6 +169,37 @@ SEC_OVL_MENU static void run_options_menu(void)
     (void)tyr_save_commit();
 }
 
+SEC_OVL_MENU static bool load_from_slot(uint8_t slot)
+{
+    if (slot >= TYR_SAVE_SLOTS || !g_save.slots[slot].used)
+        return false;
+    const tyr_save_slot_t *s = &g_save.slots[slot];
+    tyr_player_t *p = &g_player[0];
+    memset(p, 0, sizeof(*p));
+
+    g_state.episode     = s->episode;
+    g_state.mission_idx = s->mission_idx;
+    g_state.difficulty  = s->difficulty;
+    g_state.game_mode   = GMODE_STORY;
+    g_state.two_player  = 0u;
+
+    p->ship_id     = s->ship_id;
+    p->front_port  = s->front_port;
+    p->front_power = s->front_power;
+    p->rear_port   = s->rear_port;
+    p->rear_power  = s->rear_power;
+    p->shield_id   = s->shield_id;
+    p->power_id    = s->power_id;
+    p->opt_left    = s->opt_left;
+    p->opt_right   = s->opt_right;
+    p->cash        = s->cash;
+    p->score       = s->score;
+    p->is_alive    = 1u;
+    p->lives       = 1u;
+    tyr_apply_player_loadout(p);
+    return true;
+}
+
 SEC_OVL_MENU static bool run_load_menu(void)
 {
     uint8_t sel = 0u;
@@ -213,7 +244,7 @@ SEC_OVL_MENU static bool run_load_menu(void)
         else if (nav & UI_CANCEL) return false;
         else if (nav & UI_OK)
         {
-            if (tyr_load_from_slot(sel))
+            if (load_from_slot(sel))
                 return true;
         }
     }

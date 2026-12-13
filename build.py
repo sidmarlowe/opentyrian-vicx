@@ -179,8 +179,8 @@ def build_code(mos_bin: Path):
         out_bin = BUILD / f"{name}.bin"
         run([objcopy, "-O", "binary", f"--only-section={sec}", elf, out_bin])
         ovl_bins.append((name, out_bin.read_bytes()))
-        if len(ovl_bins[-1][1]) > 0x5000:
-            raise SystemExit(f"overlay {name} exceeds 20 KB ({len(ovl_bins[-1][1])} bytes)")
+        if len(ovl_bins[-1][1]) > 0x5500:
+            raise SystemExit(f"overlay {name} exceeds 0x5500 bytes ({len(ovl_bins[-1][1])} bytes)")
 
     return prg, ovl_bins
 

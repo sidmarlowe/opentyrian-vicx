@@ -47,6 +47,44 @@ SEC_OVL_SHOP static void draw_shop_left_panel(void)
     blit_fill_clip(102, 157, shd_w, 6u, 154u);
 }
 
+SEC_OVL_SHOP static void shop_get_cube(uint8_t episode, uint8_t cube_id_1based, tyr_cube_t *out)
+{
+    if (episode < 1u || episode > 4u || cube_id_1based < 1u || cube_id_1based > TYR_CUBES_PER_EP)
+    {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    uint16_t flat = (uint16_t)((uint16_t)(episode - 1u) * TYR_CUBES_PER_EP + (uint8_t)(cube_id_1based - 1u));
+    reu_read(out, TYR_CUBES_XRAM + (uint32_t)flat * sizeof(*out), sizeof(*out));
+}
+
+SEC_OVL_SHOP static void shop_save_to_slot(uint8_t slot)
+{
+    if (slot >= TYR_SAVE_SLOTS)
+        return;
+    tyr_save_slot_t *s = &g_save.slots[slot];
+    const tyr_player_t *p = &g_player[0];
+    s->used        = 1u;
+    s->episode     = g_state.episode;
+    s->mission_idx = g_state.mission_idx;
+    s->difficulty  = g_state.difficulty;
+    s->ship_id     = p->ship_id;
+    s->front_port  = p->front_port;
+    s->front_power = p->front_power;
+    s->rear_port   = p->rear_port;
+    s->rear_power  = p->rear_power;
+    s->shield_id   = p->shield_id;
+    s->power_id    = p->power_id;
+    s->opt_left    = p->opt_left;
+    s->opt_right   = p->opt_right;
+    s->cash        = p->cash;
+    s->score       = p->score;
+
+    memcpy(s->label, cur_mission.name, 15u);
+    s->label[15] = '\0';
+    (void)tyr_save_commit();
+}
+
 SEC_OVL_SHOP static void run_datacubes(void)
 {
     if (cur_mission.cube_count == 0u)
@@ -60,7 +98,7 @@ SEC_OVL_SHOP static void run_datacubes(void)
         if (dirty)
         {
             dirty = false;
-            tyr_get_cube(g_state.episode, cur_mission.cubes[idx], &cur_cube);
+            shop_get_cube(g_state.episode, cur_mission.cubes[idx], &cur_cube);
             vicx_menu_copy_backdrop_to_screen();
             blit_begin_frame();
 
@@ -155,7 +193,7 @@ SEC_OVL_SHOP static void run_save_slots(void)
         else if (nav & UI_CANCEL) break;
         else if (nav & UI_OK)
         {
-            tyr_save_to_slot(sel);
+            shop_save_to_slot(sel);
             dirty = true;
             break;
         }

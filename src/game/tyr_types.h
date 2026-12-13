@@ -390,9 +390,6 @@ typedef struct {
     uint8_t  ani_cur[2];
     uint8_t  repeat[2];
     uint8_t  multipos[2];
-    uint8_t  ammo[2];
-    uint8_t  ammo_max[2];
-    uint8_t  refill[2];
 } tyr_sidekicks_t;
 
 typedef struct {
@@ -436,15 +433,15 @@ typedef struct {
     uint16_t total_enemies;
     uint16_t enemies_killed;
 
-    /* Active Sprite2 banks: 4 dynamic enemy banks + 6 static banks */
+    /* Active Sprite2 banks: 4 dynamic enemy banks (0..3) + 6 static banks (4..9) contiguous */
     spr2_bank_info_t enemy_banks[4];
+    spr2_bank_info_t bank_shots1;       /* slot 4: sheet 8 */
+    spr2_bank_info_t bank_ships;        /* slot 5: sheet 9 */
+    spr2_bank_info_t bank_powerups;     /* slot 6: sheet 10 */
+    spr2_bank_info_t bank_coins;        /* slot 7: sheet 11 */
+    spr2_bank_info_t bank_shots2;       /* slot 8: sheet 12 */
+    spr2_bank_info_t bank_explosions;   /* slot 9: newsh6 */
     uint8_t          enemy_bank_ids[4]; /* 1-based shapeFile IDs */
-    spr2_bank_info_t bank_shots1;       /* sheet 8 */
-    spr2_bank_info_t bank_ships;        /* sheet 9 */
-    spr2_bank_info_t bank_powerups;     /* sheet 10 */
-    spr2_bank_info_t bank_coins;        /* sheet 11 */
-    spr2_bank_info_t bank_shots2;       /* sheet 12 */
-    spr2_bank_info_t bank_explosions;   /* newsh6 */
 
     /* Demo playback state (demo.1..5) */
     uint8_t  demo_mode;

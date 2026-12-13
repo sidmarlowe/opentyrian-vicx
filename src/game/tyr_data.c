@@ -52,25 +52,6 @@ static inline bool use_ep4_db(void)
 }
 
 __attribute__((noinline))
-static void read_ep_rec(void *out, uint32_t base, uint8_t ep,
-                        uint8_t idx0, uint8_t per_ep, uint16_t sz)
-{
-    if (ep < 1u || ep > 4u || idx0 >= per_ep)
-    {
-        memset(out, 0, sz);
-        return;
-    }
-    uint16_t flat = (uint16_t)((uint16_t)(ep - 1u) * per_ep + idx0);
-    reu_read(out, base + (uint32_t)flat * sz, sz);
-}
-
-void tyr_get_level_entry(uint8_t episode, uint8_t lvl_num, tyr_level_dir_entry_t *out)
-{
-    read_ep_rec(out, TYR_LEVEL_DIR_XRAM, episode,
-                (uint8_t)(lvl_num - 1u), TYR_LEVELS_PER_EP, sizeof(*out));
-}
-
-__attribute__((noinline))
 static void read_db_rec(void *out, uint32_t db0, uint32_t db1,
                         uint16_t id, uint16_t max_id, uint8_t fallback_id, uint8_t sz)
 {
@@ -111,38 +92,16 @@ void tyr_get_option(uint8_t id, tyr_option_t *out)
 
 void tyr_get_mission(uint8_t episode, uint8_t mission_idx, tyr_mission_t *out)
 {
-    read_ep_rec(out, TYR_MISSIONS_XRAM, episode, mission_idx, TYR_MISSIONS_PER_EP, sizeof(*out));
-}
-
-void tyr_get_cube(uint8_t episode, uint8_t cube_id_1based, tyr_cube_t *out)
-{
-    read_ep_rec(out, TYR_CUBES_XRAM, episode,
-                (uint8_t)(cube_id_1based - 1u), TYR_CUBES_PER_EP, sizeof(*out));
+    if (episode < 1u || episode > 4u || mission_idx >= TYR_MISSIONS_PER_EP)
+    {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    uint16_t flat = (uint16_t)((uint16_t)(episode - 1u) * TYR_MISSIONS_PER_EP + mission_idx);
+    reu_read(out, TYR_MISSIONS_XRAM + (uint32_t)flat * sizeof(*out), sizeof(*out));
 }
 
 #define TYR_SAVE_XRAM_FALLBACK 0xFE0000UL
-
-void tyr_save_init(void)
-{
-    memset(&g_save, 0, sizeof(g_save));
-    if (uci_load_file("TYRIAN.SAV", &g_save, sizeof(g_save)) && g_save.magic == TYR_SAVE_MAGIC)
-        return;
-    reu_read(&g_save, TYR_SAVE_XRAM_FALLBACK, sizeof(g_save));
-    if (g_save.magic == TYR_SAVE_MAGIC)
-        return;
-
-    /* Fresh default config & high scores */
-    memset(&g_save, 0, sizeof(g_save));
-    g_save.magic        = TYR_SAVE_MAGIC;
-    g_save.music_on     = 1u;
-    g_save.sfx_on       = 1u;
-    g_save.dual_sid     = 0u;
-    g_save.detail_level = 2u;
-    g_save.high_scores[0] = 50000UL;
-    g_save.high_scores[1] = 40000UL;
-    g_save.high_scores[2] = 30000UL;
-    g_save.high_scores[3] = 20000UL;
-}
 
 bool tyr_save_commit(void)
 {
@@ -170,65 +129,6 @@ void tyr_apply_player_loadout(tyr_player_t *p)
     if (p->power_max > 90u) p->power_max = 90u;
     p->power_level = p->power_max;
     p->power_speed = (pwr.speed > 0) ? (uint8_t)pwr.speed : 2u;
-}
-
-void tyr_save_to_slot(uint8_t slot)
-{
-    if (slot >= TYR_SAVE_SLOTS)
-        return;
-    tyr_save_slot_t *s = &g_save.slots[slot];
-    const tyr_player_t *p = &g_player[0];
-    s->used        = 1u;
-    s->episode     = g_state.episode;
-    s->mission_idx = g_state.mission_idx;
-    s->difficulty  = g_state.difficulty;
-    s->ship_id     = p->ship_id;
-    s->front_port  = p->front_port;
-    s->front_power = p->front_power;
-    s->rear_port   = p->rear_port;
-    s->rear_power  = p->rear_power;
-    s->shield_id   = p->shield_id;
-    s->power_id    = p->power_id;
-    s->opt_left    = p->opt_left;
-    s->opt_right   = p->opt_right;
-    s->cash        = p->cash;
-    s->score       = p->score;
-
-    tyr_mission_t m;
-    tyr_get_mission(g_state.episode, g_state.mission_idx, &m);
-    memcpy(s->label, m.name, 15u);
-    s->label[15] = '\0';
-    (void)tyr_save_commit();
-}
-
-bool tyr_load_from_slot(uint8_t slot)
-{
-    if (slot >= TYR_SAVE_SLOTS || !g_save.slots[slot].used)
-        return false;
-    const tyr_save_slot_t *s = &g_save.slots[slot];
-    tyr_player_t *p = &g_player[0];
-    memset(p, 0, sizeof(*p));
-
-    g_state.episode     = s->episode;
-    g_state.mission_idx = s->mission_idx;
-    g_state.difficulty  = s->difficulty;
-    g_state.game_mode   = GMODE_STORY;
-    g_state.two_player  = 0u;
-
-    p->ship_id     = s->ship_id;
-    p->front_port  = s->front_port;
-    p->front_power = s->front_power;
-    p->rear_port   = s->rear_port;
-    p->rear_power  = s->rear_power;
-    p->shield_id   = s->shield_id;
-    p->power_id    = s->power_id;
-    p->opt_left    = s->opt_left;
-    p->opt_right   = s->opt_right;
-    p->cash        = s->cash;
-    p->score       = s->score;
-    p->is_alive    = 1u;
-    tyr_apply_player_loadout(p);
-    return true;
 }
 
 __attribute__((noinline))
@@ -307,19 +207,8 @@ void tyr_set_enemy_bank(uint8_t slot, uint8_t shape_file_id)
 
 const spr2_bank_info_t *tyr_get_bank_ptr(uint8_t bank_slot)
 {
-    if (bank_slot < 4u)
-        return &g_state.enemy_banks[bank_slot];
-    if (bank_slot == 4u)
-        return &g_state.bank_shots1;
-    if (bank_slot == 5u)
-        return &g_state.bank_ships;
-    if (bank_slot == 6u)
-        return &g_state.bank_powerups;
-    if (bank_slot == 7u)
-        return &g_state.bank_coins;
-    if (bank_slot == 8u)
-        return &g_state.bank_shots2;
-    return &g_state.bank_explosions;
+    if (bank_slot > 9u) bank_slot = 9u;
+    return &g_state.enemy_banks[bank_slot];
 }
 
 void tyr_srand(uint16_t seed)
@@ -373,48 +262,32 @@ int8_t tyr_cos8(uint8_t angle)
 
 /* --- Authentic OpenTyrian demo.1..5 keystream decoder (demo.c) --- */
 
-static uint32_t demo_pos = 0;
-static uint16_t demo_rem = 0;
-static uint16_t demo_wait = 0;
-static uint8_t  demo_keys = 0;
-
-void tyr_demo_init(uint32_t xram_pos, uint16_t len)
-{
-    demo_pos  = xram_pos;
-    demo_rem  = len;
-    demo_keys = 0u;
-    demo_wait = 0u;
-    if (demo_rem >= 2u)
-    {
-        uint8_t w[2];
-        reu_read(w, demo_pos, 2u);
-        demo_pos += 2u;
-        demo_rem -= 2u;
-        demo_wait = (uint16_t)(((uint16_t)w[0] << 8) | w[1]);
-    }
-}
+uint32_t g_demo_pos  = 0;
+uint16_t g_demo_rem  = 0;
+uint16_t g_demo_wait = 0;
+uint8_t  g_demo_keys = 0;
 
 bool tyr_demo_step(int8_t *dx, int8_t *dy, bool *firing)
 {
-    while (demo_wait == 0u)
+    while (g_demo_wait == 0u)
     {
-        if (demo_rem < 3u)
+        if (g_demo_rem < 3u)
             return false;
         uint8_t rec[3];
-        reu_read(rec, demo_pos, 3u);
-        demo_pos += 3u;
-        demo_rem -= 3u;
-        demo_keys = rec[0];
-        demo_wait = (uint16_t)(((uint16_t)rec[1] << 8) | rec[2]);
+        reu_read(rec, g_demo_pos, 3u);
+        g_demo_pos += 3u;
+        g_demo_rem -= 3u;
+        g_demo_keys = rec[0];
+        g_demo_wait = (uint16_t)(((uint16_t)rec[1] << 8) | rec[2]);
     }
-    demo_wait--;
+    g_demo_wait--;
 
     *dx = 0;
     *dy = 0;
-    if (demo_keys & 0x01u) *dy = -4; /* UP */
-    if (demo_keys & 0x02u) *dy =  4; /* DOWN */
-    if (demo_keys & 0x04u) *dx = -4; /* LEFT */
-    if (demo_keys & 0x08u) *dx =  4; /* RIGHT */
-    *firing = (demo_keys & 0x10u) != 0u; /* FIRE */
+    if (g_demo_keys & 0x01u) *dy = -4; /* UP */
+    if (g_demo_keys & 0x02u) *dy =  4; /* DOWN */
+    if (g_demo_keys & 0x04u) *dx = -4; /* LEFT */
+    if (g_demo_keys & 0x08u) *dx =  4; /* RIGHT */
+    *firing = (g_demo_keys & 0x10u) != 0u; /* FIRE */
     return true;
 }

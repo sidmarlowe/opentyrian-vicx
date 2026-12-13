@@ -174,23 +174,57 @@ void vicx_menu_load_pic(uint8_t pic_id_1based, bool to_backdrop, bool load_pal)
 
 void vicx_fade_palette_xram(uint32_t pal_xram, uint8_t steps, bool fade_in)
 {
-    uint8_t src[1024];
+    uint8_t *src = (uint8_t *)dma_stage;
     reu_read(src, pal_xram, 1024u);
-    if (steps == 0u) steps = 1u;
+    (void)steps;
 
-    for (uint8_t s = 0; s <= steps; ++s)
+    for (uint8_t s = 0; s <= 16u; s += 2u)
     {
-        uint8_t lvl = fade_in ? s : (uint8_t)(steps - s);
+        uint8_t lvl = fade_in ? s : (uint8_t)(16u - s);
         sys_wait_frame();
         vicx_p0_set(VICX_PALETTE, VICX_STEP_1);
         for (uint16_t i = 0; i < 1024u; i += 4u)
         {
-            VICX_P0_DATA = (uint8_t)(((uint16_t)src[i + 0u] * lvl) / steps);
-            VICX_P0_DATA = (uint8_t)(((uint16_t)src[i + 1u] * lvl) / steps);
-            VICX_P0_DATA = (uint8_t)(((uint16_t)src[i + 2u] * lvl) / steps);
-            VICX_P0_DATA = 0;
+            VICX_P0_DATA = (uint8_t)(((uint16_t)src[i + 0u] * lvl) >> 4);
+            VICX_P0_DATA = (uint8_t)(((uint16_t)src[i + 1u] * lvl) >> 4);
+            VICX_P0_DATA = (uint8_t)(((uint16_t)src[i + 2u] * lvl) >> 4);
+            VICX_P0_DATA = 0u;
         }
     }
+}
+
+/* Authentic Tyrian 16-hue x 16-value screen filter in VIC-X hardware palette:
+ *   hue    : -99 = keep original hue, 0..15 = remap all pixels to hue ramp
+ *   bright : -99 or 0 = normal, -15..+15 = shift value nibble (dark fade / flash) */
+void vicx_pal_filter(uint32_t pal_xram, int8_t hue, int8_t bright)
+{
+    uint8_t fix_h = (hue >= 0 && hue < 16) ? (uint8_t)(hue << 4) : 0xFFu;
+    if (bright == -99)
+        bright = 0;
+    if (fix_h == 0xFFu && bright == 0)
+    {
+        vicx_load_palette_xram(pal_xram);
+        return;
+    }
+
+    /* Cache base palette into dma_stage scratch (safe: called during VBlank after flush) */
+    uint8_t *base = (uint8_t *)dma_stage;
+    reu_read(base, pal_xram, 1024u);
+
+    vicx_p0_set(VICX_PALETTE, VICX_STEP_1);
+    VICX_P0_DATA = 0u; VICX_P0_DATA = 0u; VICX_P0_DATA = 0u; VICX_P0_DATA = 0u;
+    uint8_t i = 1u;
+    do {
+        uint8_t h = (fix_h != 0xFFu) ? fix_h : (uint8_t)(i & 0xF0u);
+        int8_t  v = (int8_t)(i & 15u) + bright;
+        if (v < 0)  v = 0;
+        if (v > 15) v = 15;
+        const uint8_t *src = base + ((uint16_t)(h | (uint8_t)v) << 2);
+        VICX_P0_DATA = src[0];
+        VICX_P0_DATA = src[1];
+        VICX_P0_DATA = src[2];
+        VICX_P0_DATA = 0u;
+    } while (++i != 0u);
 }
 
 void vicx_menu_copy_backdrop_to_screen(void)
@@ -496,18 +530,19 @@ void tyr_draw_text_center(int16_t cx, int16_t y, uint8_t font, uint8_t style,
     tyr_draw_text((int16_t)(cx - (int16_t)(w >> 1)), y, font, style, shadow, s);
 }
 
-void tyr_draw_u32(int16_t x, int16_t y, uint8_t font, uint8_t style, uint32_t val)
+static const uint32_t dec_p10[8] = {
+    10000000UL, 1000000UL, 100000UL, 10000UL, 1000UL, 100UL, 10UL, 1UL
+};
+
+__attribute__((noinline))
+static void fmt_u32_str(char *buf, uint32_t val, uint8_t start_i)
 {
-    static const uint32_t p10[8] = {
-        10000000UL, 1000000UL, 100000UL, 10000UL, 1000UL, 100UL, 10UL, 1UL
-    };
-    char buf[9];
-    uint8_t out = 0u;
-    bool started = false;
-    for (uint8_t i = 0; i < 8u; ++i)
+    uint8_t n = 0u;
+    bool started = (start_i != 0u);
+    for (uint8_t i = start_i; i < 8u; ++i)
     {
         uint8_t d = 0u;
-        uint32_t sub = p10[i];
+        uint32_t sub = dec_p10[i];
         while (val >= sub)
         {
             val -= sub;
@@ -516,10 +551,16 @@ void tyr_draw_u32(int16_t x, int16_t y, uint8_t font, uint8_t style, uint32_t va
         if (d > 0u || started || i == 7u)
         {
             started = true;
-            buf[out++] = (char)('0' + d);
+            buf[n++] = (char)('0' + d);
         }
     }
-    buf[out] = '\0';
+    buf[n] = '\0';
+}
+
+void tyr_draw_u32(int16_t x, int16_t y, uint8_t font, uint8_t style, uint32_t val)
+{
+    char buf[9];
+    fmt_u32_str(buf, val, 0u);
     tyr_draw_text(x, y, font, style, true, buf);
 }
 
@@ -697,6 +738,16 @@ void hud_draw_tiny_glyph(uint16_t x, uint8_t y, uint8_t gid)
             bits <<= 1;
         }
     }
+}
+
+__attribute__((noinline))
+void hud_draw_u32(uint16_t x, uint8_t y, uint32_t val)
+{
+    char buf[9];
+    if (val > 9999999UL) val = 9999999UL;
+    fmt_u32_str(buf, val, 1u);
+    for (uint8_t i = 0; buf[i]; ++i, x += 5u)
+        hud_draw_tiny_glyph(x, y, (uint8_t)(buf[i] - '0'));
 }
 
 void hud_update_fps(void)

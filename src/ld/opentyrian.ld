@@ -23,17 +23,17 @@ __basic_zp_size = __basic_zp_end - __basic_zp_start;
 
 MEMORY {
     zp           (rw)  : ORIGIN = __rc31 + 1, LENGTH = __basic_zp_end - (__rc31 + 1)
-    ram          (rwx) : ORIGIN = 0x0801,     LENGTH = 0x47FF
+    ram          (rwx) : ORIGIN = 0x0801,     LENGTH = 0x42FF
     bssram       (rw)  : ORIGIN = 0xA000,     LENGTH = 0x3000
     staging      (rw)  : ORIGIN = 0xE000,     LENGTH = 0x1FF0
 
-    /* Overlay banks: upper 16 bits encode bank ID, lower 16 bits are runtime VMA $5000. */
-    ovl_menu     (rwx) : ORIGIN = 0x015000,   LENGTH = 0x5000
-    ovl_shop     (rwx) : ORIGIN = 0x025000,   LENGTH = 0x5000
-    ovl_play     (rwx) : ORIGIN = 0x035000,   LENGTH = 0x5000
-    ovl_loader   (rwx) : ORIGIN = 0x045000,   LENGTH = 0x5000
-    ovl_destruct (rwx) : ORIGIN = 0x055000,   LENGTH = 0x5000
-    ovl_extras   (rwx) : ORIGIN = 0x065000,   LENGTH = 0x5000
+    /* Overlay banks: upper 16 bits encode bank ID, lower 16 bits are runtime VMA $4B00. */
+    ovl_menu     (rwx) : ORIGIN = 0x014B00,   LENGTH = 0x5500
+    ovl_shop     (rwx) : ORIGIN = 0x024B00,   LENGTH = 0x5500
+    ovl_play     (rwx) : ORIGIN = 0x034B00,   LENGTH = 0x5500
+    ovl_loader   (rwx) : ORIGIN = 0x044B00,   LENGTH = 0x5500
+    ovl_destruct (rwx) : ORIGIN = 0x054B00,   LENGTH = 0x5500
+    ovl_extras   (rwx) : ORIGIN = 0x064B00,   LENGTH = 0x5500
 }
 
 INPUT(basic-header.o)
@@ -49,37 +49,37 @@ SECTIONS {
 
     /* Swappable overlays MUST appear before resident .text/.rodata so each
      * overlay's code, switch tables, and string literals stay inside its own bank! */
-    .ovl_menu 0x015000 : {
+    .ovl_menu 0x014B00 : {
         *(.ovl_menu.entry)
         *(.ovl_menu .ovl_menu.*)
         *ovl_menu.o(.text .text.* .rodata .rodata.*)
     } >ovl_menu
 
-    .ovl_shop 0x025000 : {
+    .ovl_shop 0x024B00 : {
         *(.ovl_shop.entry)
         *(.ovl_shop .ovl_shop.*)
         *ovl_shop.o(.text .text.* .rodata .rodata.*)
     } >ovl_shop
 
-    .ovl_play 0x035000 : {
+    .ovl_play 0x034B00 : {
         *(.ovl_play.entry)
         *(.ovl_play .ovl_play.*)
         *ovl_play.o(.text .text.* .rodata .rodata.*)
     } >ovl_play
 
-    .ovl_loader 0x045000 : {
+    .ovl_loader 0x044B00 : {
         *(.ovl_loader.entry)
         *(.ovl_loader .ovl_loader.*)
         *ovl_loader.o(.text .text.* .rodata .rodata.*)
     } >ovl_loader
 
-    .ovl_destruct 0x055000 : {
+    .ovl_destruct 0x054B00 : {
         *(.ovl_destruct.entry)
         *(.ovl_destruct .ovl_destruct.*)
         *ovl_destruct.o(.text .text.* .rodata .rodata.*)
     } >ovl_destruct
 
-    .ovl_extras 0x065000 : {
+    .ovl_extras 0x064B00 : {
         *(.ovl_extras.entry)
         *(.ovl_extras .ovl_extras.*)
         *ovl_extras.o(.text .text.* .rodata .rodata.*)
