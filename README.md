@@ -15,7 +15,7 @@ A Commodore 64 Ultimate / **VIC-X** port of [OpenTyrian](https://github.com/open
 ## Target Hardware
 
 - **VIC-X v1** graphics extension (128 KB VRAM, 320×200 256-color palette, 2D DMA blitter with VRAM descriptor lists, tile/bitmap layers).
-- **16 MB REU (XRAM)** holding all pre-decoded artwork, level maps, databases, streamed SID audio, ending FMV frames, and 6 swappable 22.25 KB code overlays (`$4700–$9FFF`).
+- **16 MB REU (XRAM)** holding all pre-decoded artwork, level maps, databases, streamed SID audio, ending FMV frames, and 6 swappable 22.5 KB code overlays (`$4600–$9FFF`).
 - **C64 Ultimate Turbo** (`$D031` / `$D030`) for full-speed gameplay.
 - **SID** (`$D400`), with optional **Dual-SID** (`$D420`) toggleable in Options or Jukebox.
 - **Ultimate Command Interface (UCI)** for auto-loading `opentyrian.reu` and persisting `TYRIAN.SAV`.

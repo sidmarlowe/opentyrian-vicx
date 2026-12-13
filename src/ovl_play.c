@@ -586,7 +586,9 @@ SEC_OVL_PLAY static uint8_t make_enemy(uint8_t slot_idx, uint16_t edat_id)
     tmp_e.evalue     = tmp_u.edef.value;
     tmp_e.enemydie   = tmp_u.edef.eenemydie;
     tmp_e.explonum   = (uint8_t)(tmp_u.edef.explosiontype >> 1);
-    tmp_e.flags      = ((tmp_u.edef.explosiontype & 1u) == 0u) ? ENF_GROUND : 0u;
+    /* OpenTyrian mainint.c:4781: (explosiontype & 1) == 0 means FLYING enemy (collides with player);
+     * (explosiontype & 1) != 0 means GROUND enemy (player flies safely over it). */
+    tmp_e.flags      = ((tmp_u.edef.explosiontype & 1u) != 0u) ? ENF_GROUND : 0u;
     if (tmp_u.edef.dani < 0)
         tmp_e.flags |= ENF_EDAMAGED;
 
@@ -1155,13 +1157,13 @@ SEC_OVL_PLAY static void damage_player(tyr_player_t *p, uint8_t dmg)
     if (p->shield >= dmg)
     {
         p->shield = (uint8_t)(p->shield - dmg);
-        p->shield_flash = 14u;
+        p->shield_flash = 6u;
         sid_play_sfx(SFX_SHIELD_HIT);
     }
     else
     {
         if (p->shield > 0u)
-            p->shield_flash = 14u;
+            p->shield_flash = 6u;
         uint8_t rem = (uint8_t)(dmg - p->shield);
         p->shield = 0u;
         if (p->armor > rem)
@@ -1687,9 +1689,17 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start)
                     sid_play_sfx(SFX_POWERUP);
                 }
             }
-            else if (e->armorleft != 255u && (e->flags & ENF_GROUND) == 0u)
+            else if (g_enemy_avail[i] == 0u && (e->flags & ENF_GROUND) == 0u)
             {
-                damage_player(&g_player[hit], 2u);
+                /* Flying enemy / air hazard collided with player: damage player + rammed enemy */
+                if (g_player[hit].invuln == 0u)
+                {
+                    uint8_t cdmg = (e->armorleft < 4u) ? e->armorleft : 4u;
+                    if (cdmg == 0u) cdmg = 2u;
+                    damage_player(&g_player[hit], cdmg);
+                    if (e->armorleft != 255u)
+                        handle_enemy_hit(i, e, cdmg, (int16_t)(sx + 6), (int16_t)(e->ey + 7));
+                }
             }
         }
     }
@@ -1982,21 +1992,21 @@ SEC_OVL_PLAY static void draw_player_ship(const tyr_player_t *pl)
     if ((pl->invuln & 2u) == 0u)
         blit_sprite2x2_bank(px, py, &g_state.bank_ships, sgr);
 
-    /* Electric cyan shield graphic when absorbing a hit or during shielded invulnerability */
-    if (pl->shield_flash > 0u || (pl->shield > 0u && pl->invuln > 14u))
+    /* Authentic Tyrian 9-tile animated curved blue shield bubble (newsh6.shp 227..271) */
+    if (pl->shield_flash > 0u)
     {
-        static const int8_t sh_arc[16] = {
-             4, -2, 16,  2,
-             4, 28, 16,  2,
-            -2,  5,  2, 18,
-            24,  5,  2, 18
-        };
-        uint8_t col = (fx.fx_tick & 2u) ? 159u : 155u;
-        const int8_t *q = sh_arc;
+        static const int8_t sh_dx[9]  = { -12,  0, 12, 24, -12, 24, -12,  0, 12 };
+        static const int8_t sh_dy[9]  = {  -3, -3, -3, -3,  11, 11,  25, 25, 25 };
+        static const uint8_t sh_gr[9] = {   2,  5,  8, 27,  21, 24,  40, 43, 46 }; /* base-227+2 */
+        uint8_t frm = (uint8_t)((6u - pl->shield_flash) >> 1);
         #pragma clang loop unroll(disable)
-        for (uint8_t a = 0; a < 4u; ++a, q += 4)
-            blit_fill_clip((int16_t)(px + q[0]), (int16_t)(py + q[1]),
-                           (uint8_t)q[2], (uint8_t)q[3], col);
+        for (uint8_t a = 0; a < 9u; ++a)
+        {
+            uint32_t addr = asset_get_spr2_addr(&g_state.bank_explosions,
+                                                (uint16_t)(227u + sh_gr[a] + frm));
+            if (addr)
+                blit_sprite2((int16_t)(px + sh_dx[a]), (int16_t)(py + sh_dy[a]), addr);
+        }
     }
 }
 
