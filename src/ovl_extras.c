@@ -231,6 +231,43 @@ SEC_OVL_EXTRAS static uint8_t run_jukebox(void)
     }
 }
 
+/* Local ASCII (33..125) -> Tyrian glyph ID table (placed in .ovl_extras by linker script) */
+static const int8_t crd_ascii_map[93] = {
+    26,33,60,61,62,-1,32,64,65,63,84,29,83,28,80,
+    79,70,71,72,73,74,75,76,77,78,31,30,-1,85,-1,27,
+    -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
+    15,16,17,18,19,20,21,22,23,24,25,68,82,69,-1,-1,
+    -1,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,
+    49,50,51,52,53,54,55,56,57,58,59,66,81,67
+};
+
+SEC_OVL_EXTRAS static void crd_draw_line_cached(int16_t x, int16_t y, uint8_t style,
+                                                const char *s, const spr1_info_t *fdir)
+{
+    const spr1_info_t *fg_tbl = fdir + ((uint16_t)style << 7);
+    const spr1_info_t *sh_tbl = fdir + 256u;
+    while (*s)
+    {
+        uint8_t uc = (uint8_t)*s++;
+        if (uc == ' ')
+        {
+            x += 6;
+            continue;
+        }
+        if (uc < 33u || uc > 125u)
+            continue;
+        int8_t gid = crd_ascii_map[uc - 33u];
+        if (gid < 0)
+            continue;
+        const spr1_info_t *g = &fg_tbl[(uint8_t)gid];
+        if (g->xram_addr == 0 || g->width == 0 || g->height == 0)
+            continue;
+        blit_glyph_masked((int16_t)(x + 1), (int16_t)(y + 1), &sh_tbl[(uint8_t)gid]);
+        blit_glyph_masked(x, y, g);
+        x += (int16_t)(g->width + 1u);
+    }
+}
+
 SEC_OVL_EXTRAS static void run_credits(void)
 {
     vicx_mode_menu();
@@ -238,8 +275,13 @@ SEC_OVL_EXTRAS static void run_credits(void)
     vicx_menu_double_buf(true);          /* True double-buffer ($00000 <-> $10000): zero flicker! */
     sid_play_song(SONG_END_LEVEL);
 
-    /* Use g_enemies scratch for 16-line scrolling window (16 * 48 = 768 B) */
+    /* Use g_enemies scratch: [0..767] = 16-line window; [1024..4095] = ALL 3 styles of
+     * TYR_FONT_SMALL directory (3*128*8 = 3072 B) so Credits performs ZERO reu_read()
+     * during rendering (eliminates REU/DMA bus contention & glyph flicker completely!). */
     tyr_credit_line_t *win = (tyr_credit_line_t *)g_enemies;
+    spr1_info_t *fdir      = (spr1_info_t *)((uint8_t *)g_enemies + 1024u);
+    reu_read(fdir, TYR_FONT_DIR_XRAM + 3072u, 3072u);
+
     int16_t line_x[CRD_VISIBLE_ROWS + 2u];
     uint16_t total_px = (uint16_t)(TYR_CREDITS_COUNT * 16u + 216u);
     uint16_t cached_top = 0xFFFFu;
@@ -256,13 +298,27 @@ SEC_OVL_EXTRAS static void run_credits(void)
             if (n > 0u)
                 reu_read(win, TYR_CREDITS_XRAM + (uint32_t)top_line * sizeof(tyr_credit_line_t),
                          (uint16_t)(n * sizeof(tyr_credit_line_t)));
-            /* Precompute centered X once per 16 scroll steps (avoids ~300 REU reads/frame!) */
+            /* Precompute centered X from RAM-cached font directory (zero REU reads!) */
             for (uint8_t i = 0; i < (uint8_t)n; ++i)
             {
                 if (win[i].style == 2u || win[i].text[0] == '\0')
+                {
                     line_x[i] = 160;
-                else
-                    line_x[i] = (int16_t)(160 - (int16_t)(tyr_text_width(TYR_FONT_SMALL, win[i].text) >> 1));
+                    continue;
+                }
+                uint16_t w = 0u;
+                for (const char *p = win[i].text; *p; ++p)
+                {
+                    uint8_t uc = (uint8_t)*p;
+                    if (uc == ' ') { w += 6u; continue; }
+                    if (uc >= 33u && uc <= 125u)
+                    {
+                        int8_t gid = crd_ascii_map[uc - 33u];
+                        if (gid >= 0 && fdir[(uint8_t)gid].width > 0u)
+                            w += (uint16_t)(fdir[(uint8_t)gid].width + 1u);
+                    }
+                }
+                line_x[i] = (int16_t)(160 - (int16_t)(w >> 1));
             }
         }
 
@@ -280,7 +336,7 @@ SEC_OVL_EXTRAS static void run_credits(void)
             if (win[i].style == 2u || win[i].text[0] == '\0')
                 continue;
             uint8_t st = (win[i].style == 1u) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
-            tyr_draw_text(line_x[i], py, TYR_FONT_SMALL, st, true, win[i].text);
+            crd_draw_line_cached(line_x[i], py, st, win[i].text, fdir);
         }
         blit_end_frame_finish();
         sys_wait_frame();

@@ -26,7 +26,8 @@
 #define VRAM_PLAY_BUF1     0x0BE00UL /* 48,576 B ($0BE00-$17BBF) */
 #define VRAM_HUD_MAP       0x17C00UL /*  4,096 B ($17C00-$18BFF, 64x32x2) */
 #define VRAM_HUD_TILES     0x18C00UL /* 15,488 B ($18C00-$1C87F, 242x64) */
-#define VRAM_DMALIST       0x1C900UL /* 13,568 B ($1C900-$1FDFF, 424 descs) */
+#define VRAM_DMALIST       0x1C900UL /*  4,512 B ($1C900-$1DA9F, List 0: 141 descs) */
+#define VRAM_DMALIST1      0x1DB00UL /*  4,512 B ($1DB00-$1EC9F, List 1: 141 descs) */
 
 /* Menu/Shop Mode 128 KB VRAM layout */
 #define VRAM_MENU_SCREEN   0x00000UL /* 64,000 B ($00000-$0F9FF, 320x200) */
@@ -101,6 +102,7 @@ void     blit_sprite2(int16_t x, int16_t y, uint32_t xram_src);
 void     blit_sprite2x2_bank(int16_t x, int16_t y,
                              const spr2_bank_info_t *bank, uint16_t gr_1based);
 void     blit_spr1(int16_t x, int16_t y, uint8_t table, uint8_t index);
+void     blit_glyph_masked(int16_t x, int16_t y, const spr1_info_t *g);
 
 /* Tyrian bitmap font renderer (DMA-accelerated) */
 uint16_t tyr_text_width(uint8_t font, const char *s);

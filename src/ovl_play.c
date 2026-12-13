@@ -731,6 +731,11 @@ SEC_OVL_PLAY static void apply_enemy_event(void)
         sid_play_sfx(SFX_WARNING);
     }
 
+    int16_t d1 = cur_ev.eventdat;
+    int16_t d2 = cur_ev.eventdat2;
+    bool d1_ok = (d1 != -99);
+    bool d2_ok = (d2 != -99);
+
     tyr_enemy_t *e = &g_enemies[i0];
     for (uint8_t i = i0; i < i1; ++i, ++e)
     {
@@ -742,17 +747,15 @@ SEC_OVL_PLAY static void apply_enemy_event(void)
         switch (et)
         {
         case 19:
-            if (cur_ev.eventdat  != -99) e->exc = (int8_t)cur_ev.eventdat;
-            if (cur_ev.eventdat2 != -99) e->eyc = (int8_t)cur_ev.eventdat2;
+            if (d1_ok) e->exc = (int8_t)d1;
+            if (d2_ok) e->eyc = (int8_t)d2;
             if (cur_ev.eventdat6 == -99) e->fixedmovey = 0;
             else if (cur_ev.eventdat6 != 0) e->fixedmovey = cur_ev.eventdat6;
             if (cur_ev.eventdat5 > 0) e->enemycycle = (uint8_t)cur_ev.eventdat5;
             break;
         case 20:
-            if (cur_ev.eventdat != -99)
-                set_enemy_accel((int8_t)cur_ev.eventdat, &e->excc);
-            if (cur_ev.eventdat2 != -99)
-                set_enemy_accel((int8_t)cur_ev.eventdat2, &e->eycc);
+            if (d1_ok) set_enemy_accel((int8_t)d1, &e->excc);
+            if (d2_ok) set_enemy_accel((int8_t)d2, &e->eycc);
             if (cur_ev.eventdat5 > 0) e->enemycycle = (uint8_t)cur_ev.eventdat5;
             if (cur_ev.eventdat6 > 0)
             {
@@ -765,24 +768,24 @@ SEC_OVL_PLAY static void apply_enemy_event(void)
         case 24:
             e->aniactive = 1u;
             e->aniwhenfire = 0u;
-            if (cur_ev.eventdat2 > 0)
+            if (d2 > 0)
             {
-                e->enemycycle = (uint8_t)cur_ev.eventdat2;
-                e->animin     = (uint8_t)cur_ev.eventdat2;
+                e->enemycycle = (uint8_t)d2;
+                e->animin     = (uint8_t)d2;
             }
-            if (cur_ev.eventdat > 0) e->ani = (uint8_t)cur_ev.eventdat;
+            if (d1 > 0) e->ani = (uint8_t)d1;
             break;
         case 25:
         case 47:
-            e->armorleft = (uint8_t)cur_ev.eventdat;
+            e->armorleft = (uint8_t)d1;
             break;
         case 27:
-            if (cur_ev.eventdat  != -99) e->exrev = (int8_t)cur_ev.eventdat;
-            if (cur_ev.eventdat2 != -99) e->eyrev = (int8_t)cur_ev.eventdat2;
+            if (d1_ok) e->exrev = (int8_t)d1;
+            if (d2_ok) e->eyrev = (int8_t)d2;
             break;
         case 31:
-            e->freq[0] = (uint8_t)cur_ev.eventdat;
-            e->freq[1] = (uint8_t)cur_ev.eventdat2;
+            e->freq[0] = (uint8_t)d1;
+            e->freq[1] = (uint8_t)d2;
             e->freq[2] = (uint8_t)cur_ev.eventdat3;
             e->eshotwait[0] = 1u;
             e->eshotwait[1] = 1u;
@@ -793,20 +796,20 @@ SEC_OVL_PLAY static void apply_enemy_event(void)
                 break;
             /* fall through */
         case 33:
-            e->enemydie = (uint16_t)cur_ev.eventdat;
+            e->enemydie = (uint16_t)d1;
             break;
         case 39:
-            e->linknum = (uint8_t)cur_ev.eventdat2;
+            e->linknum = (uint8_t)d2;
             break;
         case 55:
-            if (cur_ev.eventdat  != -99) e->xaccel = (uint8_t)cur_ev.eventdat;
-            if (cur_ev.eventdat2 != -99) e->yaccel = (uint8_t)cur_ev.eventdat2;
+            if (d1_ok) e->xaccel = (uint8_t)d1;
+            if (d2_ok) e->yaccel = (uint8_t)d2;
             break;
         case 60:
             e->flags  |= ENF_SPECIAL;
-            e->flagnum = (uint8_t)cur_ev.eventdat;
-            if (cur_ev.eventdat2 == 1) e->flags |= ENF_SETTO;
-            else                       e->flags &= (uint8_t)(~ENF_SETTO);
+            e->flagnum = (uint8_t)d1;
+            if (d2 == 1) e->flags |= ENF_SETTO;
+            else         e->flags &= (uint8_t)(~ENF_SETTO);
             break;
         case 79:
             if (g_enemy_avail[i] == 0u && e->armorleft > g_state.boss_max_hp)
@@ -1100,6 +1103,38 @@ SEC_OVL_PLAY static uint8_t find_zero_slot(const uint8_t *arr, uint8_t n)
 }
 
 __attribute__((noinline))
+SEC_OVL_PLAY static uint8_t uabs16_shr1(int16_t v)
+{
+    if (v < 0) v = -v;
+    return (uint8_t)((uint16_t)v >> 1);
+}
+
+__attribute__((noinline))
+SEC_OVL_PLAY static void aim_enemy_shot(uint8_t aim)
+{
+    if (g_state.difficulty > 2u)
+        aim = (uint8_t)(aim + (uint8_t)(g_state.difficulty - 2u));
+    int16_t dx = (int16_t)((g_player[0].x + 6) - tmp_es.sx);
+    int16_t dy = (int16_t)((g_player[0].y + 6) - tmp_es.sy);
+    uint8_t ax = uabs16_shr1(dx);
+    uint8_t ay = uabs16_shr1(dy);
+    bool x_maj = (ax >= ay);
+    uint8_t maj = x_maj ? ax : ay;
+    uint8_t min = x_maj ? ay : ax;
+    while (maj > 24u) { maj >>= 1; min >>= 1; }
+    if (maj == 0u) maj = 1u;
+    uint8_t num = (uint8_t)(maj >> 1);
+    for (uint8_t k = aim; k != 0u; --k)
+        num = (uint8_t)(num + min);
+    uint8_t q = 0u;
+    while (num >= maj) { num = (uint8_t)(num - maj); q++; }
+    int8_t vx = (int8_t)(x_maj ? aim : q);
+    int8_t vy = (int8_t)(x_maj ? q   : aim);
+    tmp_es.sxm = (dx < 0) ? (int8_t)(-vx) : vx;
+    tmp_es.sym = (dy < 0) ? (int8_t)(-vy) : vy;
+}
+
+__attribute__((noinline))
 SEC_OVL_PLAY static void spawn_enemy_shot(int16_t x, int16_t y, uint8_t weapon_id)
 {
     if (weapon_id == 0u)
@@ -1107,9 +1142,8 @@ SEC_OVL_PLAY static void spawn_enemy_shot(int16_t x, int16_t y, uint8_t weapon_i
 
     tyr_get_weapon(weapon_id, &tmp_wpn);
 
-    uint8_t count = tmp_wpn.max;
-    if (count == 0u) count = 1u;
-    if (count > 4u)  count = 4u; /* cap burst per turret tick */
+    uint8_t count = tmp_wpn.multi ? tmp_wpn.multi : 1u;
+    if (count > 6u) count = 6u; /* allows full 5-mortar bursts (wid=144) */
 
     for (uint8_t k = 0; k < count; ++k)
     {
@@ -1124,20 +1158,8 @@ SEC_OVL_PLAY static void spawn_enemy_shot(int16_t x, int16_t y, uint8_t weapon_i
         tmp_es.sxc = tmp_wpn.accelerationx;
         tmp_es.syc = tmp_wpn.acceleration;
 
-        /* Aimed enemy shot (tmp_wpn.aim > 0): 8-bit shift-normalize (zero mul/div!) */
         if (tmp_wpn.aim > 0u && g_player[0].is_alive)
-        {
-            int8_t dx = (int8_t)((g_player[0].x - tmp_es.sx) >> 2);
-            int8_t dy = (int8_t)((g_player[0].y - tmp_es.sy) >> 2);
-            int8_t lim = (tmp_wpn.aim > 5u) ? 5 : (int8_t)tmp_wpn.aim;
-            while (dx > lim || dx < -lim || dy > lim || dy < -lim)
-            {
-                dx >>= 1;
-                dy >>= 1;
-            }
-            tmp_es.sxm = dx;
-            tmp_es.sym = (dx == 0 && dy == 0) ? 3 : dy;
-        }
+            aim_enemy_shot(tmp_wpn.aim);
 
         tmp_es.sgr      = tmp_wpn.sg[k];
         tmp_es.sdmg     = (tmp_wpn.attack[k] > 0u) ? tmp_wpn.attack[k] : 1u;
@@ -1736,7 +1758,8 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start)
                 {
                     if (--e->eshotwait[t] == 0u)
                     {
-                        e->eshotwait[t] = (uint8_t)(e->freq[t] * 2u + 8u);
+                        uint8_t f = e->freq[t];
+                        e->eshotwait[t] = (g_state.difficulty > 2u) ? (uint8_t)((f >> 1) + 1u) : f;
                         spawn_enemy_shot((int16_t)(sx + 6), (int16_t)(e->ey + 8), e->tur[t]);
                     }
                 }
@@ -2001,16 +2024,11 @@ SEC_OVL_PLAY static void step_player_ship(tyr_player_t *pl, int8_t dx, int8_t dy
         if (pl->power_level > pl->power_max)
             pl->power_level = pl->power_max;
     }
-    if (pl->invuln > 0u)
-        pl->invuln--;
-    if (pl->shield_flash > 0u)
-        pl->shield_flash--;
-    if (pl->front_repeat > 0u)
-        pl->front_repeat--;
-    if (pl->rear_repeat > 0u)
-        pl->rear_repeat--;
-    if (pl->special_repeat > 0u)
-        pl->special_repeat--;
+    if (pl->invuln > 0u)         pl->invuln--;
+    if (pl->shield_flash > 0u)   pl->shield_flash--;
+    if (pl->front_repeat > 0u)   pl->front_repeat--;
+    if (pl->rear_repeat > 0u)    pl->rear_repeat--;
+    if (pl->special_repeat > 0u) pl->special_repeat--;
 }
 
 __attribute__((noinline))
@@ -2500,10 +2518,9 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
                 tyr_draw_text_center(132, 100, TYR_FONT_SMALL, TYR_STYLE_SILVER, true, "PRESS FIRE");
         }
 
-        /* 5. Flush Final DMA List, Update HUD in Parallel, Sync VBlank, Tear-Free Flip */
-        blit_flush();
-        update_hud();
+        /* 5. Finish Final DMA List Before HUD VICX_P0 Writes, Sync VBlank, Tear-Free Flip */
         blit_end_frame_finish();
+        update_hud();
         step_palette_fx();
 
         if (fx.level_timer_ticks > 0u && --fx.level_timer_ticks == 0u)

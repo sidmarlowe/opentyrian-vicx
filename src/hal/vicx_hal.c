@@ -105,10 +105,16 @@ void vicx_load_palette_xram(uint32_t xram_addr)
 __attribute__((noinline))
 static void reu_xfer(uint16_t c64_addr, uint32_t xram_addr, uint16_t len, uint8_t cmd)
 {
-    /* Wait for any active VIC-X DMA list to fully finish across I/O cycles
-     * before starting an REU transfer on the shared XRAM/SDRAM bus. */
-    while ((VICX_DMA_CMD & VICX_DMA_BUSY) || (VICX_DMA_CMD & VICX_DMA_BUSY))
-        ;
+    /* Wait for 8 consecutive non-busy $D05A reads (~8 us) before starting REU
+     * on the shared XRAM/SDRAM bus. Kept inline so reu_xfer() stays a leaf
+     * function for llvm-mos IPRA (saves ~1.8 KB across all reu_read callers). */
+    for (uint8_t k = 8u; k != 0u; )
+    {
+        if (VICX_DMA_CMD & VICX_DMA_BUSY)
+            k = 8u;
+        else
+            --k;
+    }
     REU_C64_LO   = (uint8_t)(c64_addr & 0xFFu);
     REU_C64_HI   = (uint8_t)(c64_addr >> 8);
     REU_ADDR_LO  = (uint8_t)(xram_addr & 0xFFu);

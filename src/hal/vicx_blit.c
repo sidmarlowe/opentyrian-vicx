@@ -122,6 +122,7 @@ void vicx_enter_gameplay_state(void)
     cur_list_vram = VRAM_DMALIST;
     cur_batch_max = DMA_BATCH_MAX;
     init_vram_dmalist(VRAM_DMALIST, DMA_BATCH_MAX);
+    init_vram_dmalist(VRAM_DMALIST1, DMA_BATCH_MAX);
     fps_start_irq = irq_frames;
     fps_frames = 0;
     fps_last_shown = 0xFFu;
@@ -256,7 +257,9 @@ void blit_flush(void)
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 8) & 0xFFu);
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 16) & 0xFFu);
     VICX_DMA_CMD = VICX_DMA_LIST;
-    if (cur_double_buf != 1u)
+    if (cur_double_buf == 1u)
+        cur_list_vram ^= (VRAM_DMALIST ^ VRAM_DMALIST1);
+    else
         vicx_dma_wait();
 
     frame_blit_total += dma_count;
@@ -406,6 +409,13 @@ void blit_fill_clip(int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t color)
     emit_2d_blit(VICX_DMA_FILL, x, y, w, (uint8_t)h, color, 0u);
 }
 
+void blit_glyph_masked(int16_t x, int16_t y, const spr1_info_t *g)
+{
+    if (g->xram_addr != 0 && g->width != 0 && g->height != 0)
+        emit_2d_blit(VICX_DMA_MASKED, x, y,
+                     g->width, (uint8_t)g->height, g->xram_addr, g->width);
+}
+
 void blit_spr1(int16_t x, int16_t y, uint8_t table, uint8_t index)
 {
     if (table >= 7u || index >= 151u)
@@ -414,10 +424,7 @@ void blit_spr1(int16_t x, int16_t y, uint8_t table, uint8_t index)
     spr1_info_t info;
     uint16_t ofs = (uint16_t)((tbl151[table] + index) << 3);
     reu_read(&info, TYR_SPR1_DIR_XRAM + ofs, sizeof(info));
-    if (info.xram_addr == 0 || info.width == 0 || info.height == 0)
-        return;
-    emit_2d_blit(VICX_DMA_MASKED, x, y, info.width, (uint8_t)info.height,
-                 info.xram_addr, info.width);
+    blit_glyph_masked(x, y, &info);
 }
 
 static bool get_font_glyph(uint8_t font, uint8_t style, char ch, spr1_info_t *out)
@@ -463,10 +470,8 @@ void tyr_draw_text(int16_t x, int16_t y, uint8_t font, uint8_t style,
         if (get_font_glyph(font, style, c, &g))
         {
             if (shadow && get_font_glyph(font, TYR_STYLE_SHADOW, c, &gs))
-                emit_2d_blit(VICX_DMA_MASKED, (int16_t)(x + 1), (int16_t)(y + 1),
-                             (uint8_t)gs.width, (uint8_t)gs.height, gs.xram_addr, (uint8_t)gs.width);
-            emit_2d_blit(VICX_DMA_MASKED, x, y,
-                         (uint8_t)g.width, (uint8_t)g.height, g.xram_addr, (uint8_t)g.width);
+                blit_glyph_masked((int16_t)(x + 1), (int16_t)(y + 1), &gs);
+            blit_glyph_masked(x, y, &g);
             x += (int16_t)(g.width + 1);
         }
     }
