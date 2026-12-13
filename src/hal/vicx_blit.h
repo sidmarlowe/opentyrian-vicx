@@ -71,7 +71,7 @@ typedef struct __attribute__((packed)) {
 
 /* Mode switching & menu picture helpers */
 void     vicx_mode_menu(void);
-void     vicx_mode_gameplay(uint32_t hud_map_xram, uint32_t hud_tiles_xram);
+void     vicx_enter_gameplay_state(void);
 void     vicx_menu_load_pic(uint8_t pic_id_1based, bool to_backdrop, bool load_pal);
 void     vicx_menu_copy_backdrop_to_screen(void);
 void     vicx_fade_palette_xram(uint32_t pal_xram, uint8_t steps, bool fade_in);

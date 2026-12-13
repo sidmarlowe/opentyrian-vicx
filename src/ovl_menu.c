@@ -87,10 +87,10 @@ SEC_OVL_MENU static uint8_t run_list_menu(const char *header,
 SEC_OVL_MENU static void run_high_scores(void)
 {
     static const char *const ep_names[4] = {
-        "Episode 1: Escape",
-        "Episode 2: Treachery",
-        "Episode 3: Mission Suicide",
-        "Episode 4: An End to Fate"
+        "Ep 1: Escape",
+        "Ep 2: Treachery",
+        "Ep 3: Suicide",
+        "Ep 4: End to Fate"
     };
 
     sid_play_song(SONG_HIGH_SCORE);
@@ -101,9 +101,10 @@ SEC_OVL_MENU static void run_high_scores(void)
 
     for (uint8_t i = 0; i < 4u; ++i)
     {
-        int16_t y = (int16_t)(54 + i * 28);
-        tyr_draw_text(28, y, TYR_FONT_SMALL, TYR_STYLE_SILVER, true, ep_names[i]);
-        tyr_draw_u32(230, y, TYR_FONT_SMALL, TYR_STYLE_GOLD, g_save.high_scores[i]);
+        int16_t y = (int16_t)(52 + i * 28);
+        tyr_draw_text(16, y, TYR_FONT_TINY, TYR_STYLE_SILVER, true, ep_names[i]);
+        tyr_draw_text(120, y, TYR_FONT_SMALL, TYR_STYLE_SILVER, true, g_save.high_names[i]);
+        tyr_draw_u32(236, y, TYR_FONT_SMALL, TYR_STYLE_GOLD, g_save.high_scores[i]);
     }
     tyr_draw_text_center(160, 182, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "PRESS FIRE OR SPACE TO RETURN");
     blit_end_frame_flip();
@@ -121,9 +122,17 @@ SEC_OVL_MENU static void run_high_scores(void)
     }
 }
 
-SEC_OVL_MENU static void run_options_menu(void)
+/* Arcade High Score Pilot Name Entry (joystick/WASD char picker, 10 chars) */
+SEC_OVL_MENU static void run_highscore_entry(uint8_t epi)
 {
-    uint8_t sel = 0u;
+    static const char alpha[38] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
+    char name[11];
+    memcpy(name, g_save.high_names[epi], 10u);
+    name[10] = '\0';
+    for (uint8_t i = 0; i < 10u; ++i)
+        if (name[i] == '\0') { while (i < 10u) name[i++] = ' '; break; }
+
+    uint8_t pos = 0u;
     bool dirty = true;
     sid_play_song(SONG_HIGH_SCORE);
     vicx_menu_load_pic(2u, true, true);
@@ -135,33 +144,107 @@ SEC_OVL_MENU static void run_options_menu(void)
             dirty = false;
             vicx_menu_copy_backdrop_to_screen();
             blit_begin_frame();
-            tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "Options");
+            tyr_draw_text_center(160, 16, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "New High Score!");
+            tyr_draw_u32(130, 56, TYR_FONT_SMALL, TYR_STYLE_GOLD, g_save.high_scores[epi]);
+            tyr_draw_text_center(160, 82, TYR_FONT_SMALL, TYR_STYLE_SILVER, true, "Enter Pilot Name:");
 
-            static const char *const labels[5] = {
-                "Music", "Sound Effects", "Audio Chip", "Detail Level", "Done"
-            };
-            static const char *const det_names[3] = { "Low", "Medium", "High" };
-
-            for (uint8_t i = 0; i < 5u; ++i)
+            for (uint8_t i = 0; i < 10u; ++i)
             {
-                uint8_t st = (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
-                int16_t y = (int16_t)(56 + i * 22);
-                tyr_draw_text(44, y, TYR_FONT_SMALL, st, true, labels[i]);
-                const char *val = NULL;
-                if (i == 0u) val = g_save.music_on ? "On" : "Off";
-                else if (i == 1u) val = g_save.sfx_on ? "On" : "Off";
-                else if (i == 2u) val = g_save.dual_sid ? "Dual SID" : "Single SID";
-                else if (i == 3u) val = det_names[g_save.detail_level % 3u];
-                if (val)
-                    tyr_draw_text(200, y, TYR_FONT_SMALL, st, true, val);
+                char ch[2] = { name[i], '\0' };
+                int16_t cx = (int16_t)(90 + i * 14);
+                uint8_t st = (i == pos) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
+                tyr_draw_text(cx, 112, TYR_FONT_SMALL, st, true, ch);
+                if (i == pos)
+                    blit_fill_clip(cx, 125, 9u, 2u, 253u);
             }
+            tyr_draw_text_center(160, 178, TYR_FONT_TINY, TYR_STYLE_SILVER, true,
+                                 "U/D: LETTER  L/R: MOVE  FIRE: SAVE");
             blit_end_frame_flip();
         }
 
         sys_wait_frame();
         uint8_t nav = ui_poll_nav();
-        if (nav & UI_UP)        { sel = (sel == 0u) ? 4u : (uint8_t)(sel - 1u); sid_play_sfx(SFX_CURSOR); dirty = true; }
-        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % 5u); sid_play_sfx(SFX_CURSOR); dirty = true; }
+        if (nav & (UI_UP | UI_DOWN))
+        {
+            uint8_t idx = 0u;
+            for (uint8_t k = 0; k < 37u; ++k)
+                if (alpha[k] == name[pos] || (name[pos] >= 'a' && name[pos] <= 'z' && alpha[k] == (char)(name[pos] - 32)))
+                { idx = k; break; }
+            if (nav & UI_UP) idx = (idx == 0u) ? 36u : (uint8_t)(idx - 1u);
+            else             idx = (uint8_t)((idx + 1u) % 37u);
+            name[pos] = alpha[idx];
+            sid_play_sfx(SFX_CURSOR);
+            dirty = true;
+        }
+        else if (nav & UI_LEFT)  { pos = (pos == 0u) ? 9u : (uint8_t)(pos - 1u); sid_play_sfx(SFX_CURSOR); dirty = true; }
+        else if (nav & UI_RIGHT) { pos = (uint8_t)((pos + 1u) % 10u); sid_play_sfx(SFX_CURSOR); dirty = true; }
+        else if (nav & (UI_OK | UI_CANCEL))
+        {
+            /* Trim trailing spaces */
+            int8_t end = 9;
+            while (end > 0 && name[end] == ' ') name[end--] = '\0';
+            memcpy(g_save.high_names[epi], name, 11u);
+            g_save.high_names[epi][11] = '\0';
+            (void)tyr_save_commit();
+            sid_play_sfx(SFX_ITEM);
+            return;
+        }
+    }
+}
+
+SEC_OVL_MENU static void draw_option_row(uint8_t i, uint8_t st, bool shadow)
+{
+    static const char *const labels[6] = {
+        "Music", "Sound Effects", "Audio Chip", "Detail Level", "FPS Counter", "Done"
+    };
+    static const char *const det_names[3] = { "Low", "Medium", "High" };
+
+    int16_t y = (int16_t)(52 + i * 20);
+    tyr_draw_text(40, y, TYR_FONT_SMALL, st, shadow, labels[i]);
+    const char *val = NULL;
+    if (i == 0u)      val = g_save.music_on ? "On" : "Off";
+    else if (i == 1u) val = g_save.sfx_on ? "On" : "Off";
+    else if (i == 2u) val = g_save.dual_sid ? "Dual SID" : "Single SID";
+    else if (i == 3u) val = det_names[g_save.detail_level % 3u];
+    else if (i == 4u) val = g_save.show_fps ? "On" : "Off";
+    if (val)
+        tyr_draw_text(200, y, TYR_FONT_SMALL, st, shadow, val);
+}
+
+SEC_OVL_MENU static void run_options_menu(void)
+{
+    uint8_t sel = 0u;
+    uint8_t prev_sel = 0u;
+    bool full_draw = true;
+    sid_play_song(SONG_HIGH_SCORE);
+    vicx_menu_load_pic(2u, true, true);
+
+    for (;;)
+    {
+        if (full_draw)
+        {
+            full_draw = false;
+            vicx_menu_copy_backdrop_to_screen();
+            blit_begin_frame();
+            tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "Options");
+            for (uint8_t i = 0; i < 6u; ++i)
+                draw_option_row(i, (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER, true);
+            blit_end_frame_flip();
+            prev_sel = sel;
+        }
+        else if (prev_sel != sel)
+        {
+            blit_begin_frame();
+            draw_option_row(prev_sel, TYR_STYLE_SILVER, false);
+            draw_option_row(sel,      TYR_STYLE_GOLD,   false);
+            blit_end_frame_flip();
+            prev_sel = sel;
+        }
+
+        sys_wait_frame();
+        uint8_t nav = ui_poll_nav();
+        if (nav & UI_UP)        { sel = (sel == 0u) ? 5u : (uint8_t)(sel - 1u); sid_play_sfx(SFX_CURSOR); }
+        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % 6u); sid_play_sfx(SFX_CURSOR); }
         else if (nav & UI_CANCEL) { sid_play_sfx(SFX_SPRING); break; }
         else if (nav & (UI_OK | UI_LEFT | UI_RIGHT))
         {
@@ -169,10 +252,11 @@ SEC_OVL_MENU static void run_options_menu(void)
             else if (sel == 1u) g_save.sfx_on ^= 1u;
             else if (sel == 2u) g_save.dual_sid ^= 1u;
             else if (sel == 3u) g_save.detail_level = (uint8_t)((g_save.detail_level + 1u) % 3u);
-            else if (sel == 4u && (nav & UI_OK)) { sid_play_sfx(SFX_CLICK); break; }
+            else if (sel == 4u) g_save.show_fps ^= 1u;
+            else if (sel == 5u && (nav & UI_OK)) { sid_play_sfx(SFX_CLICK); break; }
             sid_apply_settings();
             sid_play_sfx(SFX_CLICK);
-            dirty = true;
+            full_draw = true;
         }
     }
     (void)tyr_save_commit();
@@ -209,47 +293,58 @@ SEC_OVL_MENU static bool load_from_slot(uint8_t slot)
     return true;
 }
 
+SEC_OVL_MENU static void draw_load_slot_row(uint8_t i, uint8_t st, bool shadow)
+{
+    int16_t y = (int16_t)(52 + i * 20);
+    char num[4] = { '#', (char)('1' + i), ':', '\0' };
+    tyr_draw_text(24, y, TYR_FONT_SMALL, st, shadow, num);
+    if (g_save.slots[i].used)
+    {
+        tyr_draw_text(58, y, TYR_FONT_SMALL, st, shadow, g_save.slots[i].label);
+        tyr_draw_u32(220, y, TYR_FONT_SMALL, st, g_save.slots[i].score);
+    }
+    else
+    {
+        tyr_draw_text(58, y, TYR_FONT_SMALL, TYR_STYLE_SILVER, shadow, "- Empty -");
+    }
+}
+
 SEC_OVL_MENU static bool run_load_menu(void)
 {
     uint8_t sel = 0u;
-    bool dirty = true;
+    uint8_t prev_sel = 0u;
+    bool full_draw = true;
     sid_play_song(SONG_HIGH_SCORE);
     vicx_menu_load_pic(2u, true, true);
 
     for (;;)
     {
-        if (dirty)
+        if (full_draw)
         {
-            dirty = false;
+            full_draw = false;
             vicx_menu_copy_backdrop_to_screen();
             blit_begin_frame();
             tyr_draw_text_center(160, 14, TYR_FONT_LARGE, TYR_STYLE_GOLD, true, "Load Game");
-
             for (uint8_t i = 0; i < TYR_SAVE_SLOTS; ++i)
-            {
-                uint8_t st = (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
-                int16_t y = (int16_t)(52 + i * 20);
-                char num[4] = { '#', (char)('1' + i), ':', '\0' };
-                tyr_draw_text(24, y, TYR_FONT_SMALL, st, true, num);
-                if (g_save.slots[i].used)
-                {
-                    tyr_draw_text(58, y, TYR_FONT_SMALL, st, true, g_save.slots[i].label);
-                    tyr_draw_u32(220, y, TYR_FONT_SMALL, st, g_save.slots[i].score);
-                }
-                else
-                {
-                    tyr_draw_text(58, y, TYR_FONT_SMALL, TYR_STYLE_SILVER, true, "- EMPTY -");
-                }
-            }
+                draw_load_slot_row(i, (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER, true);
             tyr_draw_text_center(160, 182, TYR_FONT_TINY, TYR_STYLE_SILVER, true,
                                  "FIRE/SPACE: LOAD   STOP: BACK");
             blit_end_frame_flip();
+            prev_sel = sel;
+        }
+        else if (prev_sel != sel)
+        {
+            blit_begin_frame();
+            draw_load_slot_row(prev_sel, TYR_STYLE_SILVER, false);
+            draw_load_slot_row(sel,      TYR_STYLE_GOLD,   false);
+            blit_end_frame_flip();
+            prev_sel = sel;
         }
 
         sys_wait_frame();
         uint8_t nav = ui_poll_nav();
-        if (nav & UI_UP)        { sel = (sel == 0u) ? (uint8_t)(TYR_SAVE_SLOTS - 1u) : (uint8_t)(sel - 1u); dirty = true; }
-        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % TYR_SAVE_SLOTS); dirty = true; }
+        if (nav & UI_UP)        { sel = (sel == 0u) ? (uint8_t)(TYR_SAVE_SLOTS - 1u) : (uint8_t)(sel - 1u); sid_play_sfx(SFX_CURSOR); }
+        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % TYR_SAVE_SLOTS); sid_play_sfx(SFX_CURSOR); }
         else if (nav & UI_CANCEL) return false;
         else if (nav & UI_OK)
         {
@@ -269,6 +364,8 @@ SEC_OVL_MENU static void setup_new_game(uint8_t mode, uint8_t ep, uint8_t diff)
     g_state.difficulty  = (uint8_t)(diff + 1u);
     g_state.game_mode   = mode;
     g_state.two_player  = (mode == GMODE_ARCADE_2P) ? 1u : 0u;
+    g_state.just_cleared = 0u;
+    g_state.joy_all_weapons = 1u;
 
     /* Authentic OpenTyrian starter ships per mode (tyrian2.c:3532):
      *   Story: USP Talon (1), 1P Arcade: Stalker (8), 2P Arcade: Silver Ship (11),
@@ -341,6 +438,12 @@ SEC_OVL_MENU_ENTRY uint8_t ovl_menu_run(void)
     };
 
     vicx_mode_menu();
+    if (g_state.new_highscore > 0u)
+    {
+        uint8_t epi = (uint8_t)((g_state.new_highscore - 1u) & 3u);
+        g_state.new_highscore = 0u;
+        run_highscore_entry(epi);
+    }
     sid_play_song(SONG_TITLE);
 
     uint8_t  sel = 0u;

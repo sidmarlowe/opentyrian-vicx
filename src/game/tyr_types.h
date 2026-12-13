@@ -180,10 +180,14 @@ typedef struct __attribute__((packed)) {
     uint8_t  rear[6];
     uint8_t  shield[4];
     uint8_t  power[4];
-    uint8_t  opt[6];
+    uint8_t  opt_left[6];
+    uint8_t  opt_right[6];
+    uint8_t  alt_idx;
+    uint8_t  next_idx;
     uint8_t  valid;
+    uint8_t  reserved[8];
 } tyr_mission_t;
-_Static_assert(sizeof(tyr_mission_t) == 64, "tyr_mission_t size mismatch");
+_Static_assert(sizeof(tyr_mission_t) == 80, "tyr_mission_t size mismatch");
 
 typedef struct __attribute__((packed)) {
     uint8_t  face_id;
@@ -194,7 +198,7 @@ _Static_assert(sizeof(tyr_cube_t) == 384, "tyr_cube_t size mismatch");
 
 /* Persistent save slot + high scores + user options (saved to TYRIAN.SAV via UCI) */
 #define TYR_SAVE_SLOTS      6u
-#define TYR_SAVE_MAGIC      0x54595231UL /* "TYR1" */
+#define TYR_SAVE_MAGIC      0x54595232UL /* "TYR2" */
 
 typedef struct __attribute__((packed)) {
     uint8_t  used;
@@ -222,7 +226,9 @@ typedef struct __attribute__((packed)) {
     uint8_t  sfx_on;
     uint8_t  dual_sid;
     uint8_t  detail_level;
+    uint8_t  show_fps;
     uint32_t high_scores[4]; /* per episode */
+    char     high_names[4][12];
     tyr_save_slot_t slots[TYR_SAVE_SLOTS];
 } tyr_save_file_t;
 
@@ -351,6 +357,7 @@ typedef struct {
     uint8_t  shield;
     uint8_t  shield_max;
     uint8_t  shield_wait;
+    uint8_t  shield_flash;
     uint8_t  invuln;
     uint8_t  is_alive;
     uint8_t  lives;
@@ -361,6 +368,8 @@ typedef struct {
     uint8_t  power_id;
     uint8_t  opt_left;
     uint8_t  opt_right;
+    uint8_t  special_id;
+    uint8_t  special_repeat;
     uint8_t  front_port;
     uint8_t  front_power;   /* 1..11 */
     uint8_t  rear_port;
@@ -441,12 +450,16 @@ typedef struct {
     spr2_bank_info_t bank_coins;        /* slot 7: sheet 11 */
     spr2_bank_info_t bank_shots2;       /* slot 8: sheet 12 */
     spr2_bank_info_t bank_explosions;   /* slot 9: newsh6 */
+    spr2_bank_info_t bank_ship_shadow;  /* 50%-dithered ship shadows */
     uint8_t          enemy_bank_ids[4]; /* 1-based shapeFile IDs */
 
-    /* Demo playback state (demo.1..5) */
+    /* Demo playback state (demo.1..5) & UX/flow flags */
     uint8_t  demo_mode;
     uint8_t  demo_num;
     uint8_t  demo_song;
+    uint8_t  joy_all_weapons; /* 0 = Regular (Front+Rear), 1 = ALL (Front+Rear+Sidekicks+Special) */
+    uint8_t  just_cleared;    /* 1 = show Mission Debrief & branch picker in OVL_SHOP */
+    uint8_t  new_highscore;   /* 1..4 = episode+1 awaiting pilot name entry in OVL_MENU */
 
     /* Live sidekicks for Player 1 (opt_left, opt_right) */
     tyr_sidekicks_t sk;

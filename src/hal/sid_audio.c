@@ -46,6 +46,20 @@ static void sid_clear_chip(volatile uint8_t *base)
         base[i] = 0u;
 }
 
+__attribute__((noinline))
+static void sid_mute_music_voices(void)
+{
+    SID1_REG(4u)  = 0u;
+    SID1_REG(11u) = 0u;
+    if (!sid_v2_preempt) SID1_REG(18u) = 0u;
+    if (g_save.dual_sid)
+    {
+        SID2_REG(4u)  = 0u;
+        SID2_REG(11u) = 0u;
+        if (!sid_v5_preempt) SID2_REG(18u) = 0u;
+    }
+}
+
 void sid_apply_settings(void)
 {
     uint8_t dual = g_save.dual_sid ? 0x80u : 0x00u;
@@ -76,16 +90,7 @@ void sid_apply_settings(void)
     if (!g_save.music_on)
     {
         sid_music_on = 0u;
-        /* Silence music voices cleanly (gate off) */
-        SID1_REG(4u)  &= 0xFEu;
-        SID1_REG(11u) &= 0xFEu;
-        if (!sid_v2_preempt) SID1_REG(18u) &= 0xFEu;
-        if (dual)
-        {
-            SID2_REG(4u)  &= 0xFEu;
-            SID2_REG(11u) &= 0xFEu;
-            if (!sid_v5_preempt) SID2_REG(18u) &= 0xFEu;
-        }
+        sid_mute_music_voices();
     }
     else if (cur_song_id != SONG_NONE)
     {
@@ -134,15 +139,7 @@ void sid_stop_song(void)
     sid_music_on    = 0u;
     sid_need_refill = 0u;
     cur_song_id     = SONG_NONE;
-    SID1_REG(4u)  = 0u;
-    SID1_REG(11u) = 0u;
-    if (!sid_v2_preempt) SID1_REG(18u) = 0u;
-    if (g_save.dual_sid)
-    {
-        SID2_REG(4u)  = 0u;
-        SID2_REG(11u) = 0u;
-        if (!sid_v5_preempt) SID2_REG(18u) = 0u;
-    }
+    sid_mute_music_voices();
 }
 
 void sid_play_song(uint8_t song_id)
@@ -153,15 +150,7 @@ void sid_play_song(uint8_t song_id)
         return;
 
     sid_music_on = 0u;
-
-    /* Silence voices briefly for clean track transition */
-    SID1_REG(4u) = 0u; SID1_REG(11u) = 0u;
-    if (!sid_v2_preempt) SID1_REG(18u) = 0u;
-    if (g_save.dual_sid)
-    {
-        SID2_REG(4u) = 0u; SID2_REG(11u) = 0u;
-        if (!sid_v5_preempt) SID2_REG(18u) = 0u;
-    }
+    sid_mute_music_voices();
 
     tyr_song_entry_t info;
     sid_get_song_info(song_id, &info);

@@ -156,22 +156,22 @@ int main(void)
             if (g_player[0].score > g_save.high_scores[epi])
             {
                 g_save.high_scores[epi] = g_player[0].score;
+                g_state.new_highscore = (uint8_t)(epi + 1u);
                 (void)tyr_save_commit();
             }
 
             if (cleared)
             {
-                g_state.mission_idx++;
-                tyr_mission_t next_m;
-                tyr_get_mission(g_state.episode, g_state.mission_idx, &next_m);
-                if (!next_m.valid)
+                if (m.next_idx == 0xFFu)
                 {
                     /* Episode completed! Play Ep 3 ending FMV or scrolling Credits */
                     state = (g_state.episode == 3u) ? APP_ENDING : APP_CREDITS;
                 }
                 else
                 {
-                    state = (g_state.game_mode == GMODE_STORY) ? APP_SHOP : APP_PLAY;
+                    g_state.mission_idx  = m.next_idx;
+                    g_state.just_cleared = 1u;
+                    state = APP_SHOP; /* Runs Mission Debrief + branch picker (returns APP_PLAY for Arcade) */
                 }
             }
             else

@@ -80,13 +80,68 @@ SEC_OVL_LOADER static void init_sidekick(uint8_t idx, uint8_t opt_id, const tyr_
 
 #define TYR_SAVE_XRAM_FALLBACK 0xFE0000UL
 
+#define UCI_CTRL (*(volatile uint8_t *)0xDF1C)
+#define UCI_CMD  (*(volatile uint8_t *)0xDF1D)
+#define UCI_RESP (*(volatile uint8_t *)0xDF1E)
+#define UCI_STAT (*(volatile uint8_t *)0xDF1F)
+
+SEC_OVL_LOADER static bool loader_uci_load_file(const char *filename, void *data, uint16_t len)
+{
+    if (!uci_present())
+        return false;
+    UCI_CTRL = 0x0C;
+    if (!uci_open_read(filename))
+        return false;
+
+    uint8_t *dst = (uint8_t *)data;
+    uint16_t got = 0u;
+    while (got < len)
+    {
+        uint16_t chunk = (uint16_t)((len - got > 256u) ? 256u : (len - got));
+        UCI_CMD = 0x01;
+        UCI_CMD = 0x04; /* READ_DATA */
+        UCI_CMD = (uint8_t)(chunk & 0xFFu);
+        UCI_CMD = (uint8_t)(chunk >> 8);
+        UCI_CTRL = 0x01;
+
+        uint8_t p = 64u;
+        uint16_t spins = 0u;
+        for (;;)
+        {
+            uint8_t st = UCI_CTRL;
+            if ((st & 0x31u) != 0x10u && (st & 0x01u) == 0u)
+                break;
+            if (++spins == 0u && --p == 0u)
+            {
+                UCI_CTRL = 0x04;
+                goto fail_close;
+            }
+        }
+        uint16_t read_now = 0u;
+        while ((UCI_CTRL & 0x80u) && got < len)
+        {
+            dst[got++] = UCI_RESP;
+            read_now++;
+        }
+        while (UCI_CTRL & 0x80u) (void)UCI_RESP;
+        while (UCI_CTRL & 0x40u) (void)UCI_STAT;
+        if (UCI_CTRL & 0x30u) UCI_CTRL = 0x02;
+        if (read_now == 0u)
+            break;
+    }
+
+fail_close:
+    uci_close();
+    return got == len;
+}
+
 SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player)
 {
     /* Special mode: episode == 0xFF initializes persistent save/options at boot */
     if (episode == 0xFFu)
     {
         memset(&g_save, 0, sizeof(g_save));
-        if (uci_load_file("TYRIAN.SAV", &g_save, sizeof(g_save)) && g_save.magic == TYR_SAVE_MAGIC)
+        if (loader_uci_load_file("TYRIAN.SAV", &g_save, sizeof(g_save)) && g_save.magic == TYR_SAVE_MAGIC)
             return true;
         reu_read(&g_save, TYR_SAVE_XRAM_FALLBACK, sizeof(g_save));
         if (g_save.magic == TYR_SAVE_MAGIC)
@@ -98,10 +153,16 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
         g_save.sfx_on         = 1u;
         g_save.dual_sid       = 0u;
         g_save.detail_level   = 2u;
+        g_save.show_fps       = 1u;
         g_save.high_scores[0] = 50000UL;
         g_save.high_scores[1] = 40000UL;
         g_save.high_scores[2] = 30000UL;
         g_save.high_scores[3] = 20000UL;
+        strcpy(g_save.high_names[0], "The Prime");
+        strcpy(g_save.high_names[1], "Transon");
+        strcpy(g_save.high_names[2], "Javi");
+        strcpy(g_save.high_names[3], "Mantori");
+        g_state.joy_all_weapons = 1u;
         return true;
     }
 
@@ -231,8 +292,9 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
     asset_get_spr2_bank(TYR_BANK_SHIPS,      &g_state.bank_ships);
     asset_get_spr2_bank(TYR_BANK_POWERUPS,   &g_state.bank_powerups);
     asset_get_spr2_bank(TYR_BANK_COINS,      &g_state.bank_coins);
-    asset_get_spr2_bank(TYR_BANK_SHOTS2,     &g_state.bank_shots2);
-    asset_get_spr2_bank(TYR_BANK_EXPLOSIONS, &g_state.bank_explosions);
+    asset_get_spr2_bank(TYR_BANK_SHOTS2,      &g_state.bank_shots2);
+    asset_get_spr2_bank(TYR_BANK_EXPLOSIONS,  &g_state.bank_explosions);
+    asset_get_spr2_bank(TYR_BANK_SHIP_SHADOW, &g_state.bank_ship_shadow);
 
     for (uint8_t i = 0; i < 4u; ++i)
     {
@@ -294,6 +356,8 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
         g_player[0].y = 140;
         g_player[0].is_alive = 1u;
         g_player[0].exploding_ticks = 0u;
+        g_player[0].invuln = 60u;
+        g_player[0].shield_flash = 0u;
         if (g_player[0].lives == 0u)
             g_player[0].lives = (g_state.game_mode == GMODE_STORY) ? 1u : 3u;
         if (g_state.two_player)
@@ -303,6 +367,8 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
             g_player[1].y = 140;
             g_player[1].is_alive = 1u;
             g_player[1].exploding_ticks = 0u;
+            g_player[1].invuln = 60u;
+            g_player[1].shield_flash = 0u;
             if (g_player[1].lives == 0u)
                 g_player[1].lives = 3u;
         }
@@ -319,7 +385,31 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
 
     /* Configure Gameplay VRAM mode (double-buffered 264x184 + Layer 1 TILE8 HUD)
      * and load authentic gameplay/HUD Palette 5 (TYR_PIC_03_PAL). */
-    vicx_mode_gameplay(TYR_HUD_MAP_XRAM, TYR_HUD_TILES_XRAM);
+    vicx_dma_wait();
+    VICX_CTRL = 0;
+    *(volatile uint8_t *)0xD020u = 0u;
+    *(volatile uint8_t *)0xD021u = 0u;
+    vicx_dma_fill_vram(VRAM_PLAY_BUF0, PLAY_BUF_BYTES, 0);
+    vicx_dma_fill_vram(VRAM_PLAY_BUF1, PLAY_BUF_BYTES, 0);
+    vicx_dma_copy_xram_to_vram(TYR_HUD_MAP_XRAM, VRAM_HUD_MAP, 4096u);
+    vicx_dma_copy_xram_to_vram(TYR_HUD_TILES_XRAM, VRAM_HUD_TILES, 15488u);
+    vicx_set_layer0_bitmap8(VRAM_PLAY_BUF0, PLAY_STRIDE);
+
+    vicx_p0_set(VICX_LAYER1, VICX_STEP_1);
+    VICX_P0_DATA = VICX_LMODE_TILE8;
+    VICX_P0_DATA = VICX_MAP_W64 | VICX_MAP_H32;
+    VICX_P0_DATA = (uint8_t)(VRAM_HUD_MAP & 0xFFu);
+    VICX_P0_DATA = (uint8_t)((VRAM_HUD_MAP >> 8) & 0xFFu);
+    VICX_P0_DATA = (uint8_t)((VRAM_HUD_MAP >> 16) & 0xFFu);
+    VICX_P0_DATA = (uint8_t)(VRAM_HUD_TILES & 0xFFu);
+    VICX_P0_DATA = (uint8_t)((VRAM_HUD_TILES >> 8) & 0xFFu);
+    VICX_P0_DATA = (uint8_t)((VRAM_HUD_TILES >> 16) & 0xFFu);
+    for (uint8_t z = 0; z < 7u; ++z) VICX_P0_DATA = 0u;
+
+    vicx_p0_set(VICX_MIXSETUP, VICX_STEP_1);
+    VICX_P0_DATA = (uint8_t)((1u << 0) | (3u << 2) | (0u << 4) | (2u << 6));
+    vicx_enter_gameplay_state();
+    VICX_CTRL = VICX_CTRL_L0 | VICX_CTRL_L1;
     vicx_load_palette_xram(TYR_PAL_BASE_XRAM + ((uint32_t)TYR_PIC_03_PAL * 1024UL));
 
     return true;

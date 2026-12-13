@@ -236,14 +236,14 @@ static bool uci_exec(uint8_t patience)
 }
 
 __attribute__((noinline))
-static void uci_close(void)
+void uci_close(void)
 {
     UCI_CMD = 0x01;
     UCI_CMD = 0x03; /* CLOSE_FILE */
     (void)uci_exec(64u);
 }
 
-static bool uci_open_read(const char *filename)
+bool uci_open_read(const char *filename)
 {
     UCI_CMD = 0x01; /* DOS1 target */
     UCI_CMD = 0x02; /* OPEN_FILE */
@@ -318,57 +318,6 @@ bool uci_save_file(const char *filename, const void *data, uint16_t len)
 
     uci_close();
     return ok;
-}
-
-bool uci_load_file(const char *filename, void *data, uint16_t len)
-{
-    if (!uci_present())
-        return false;
-
-    UCI_CTRL = 0x0C;
-    if (!uci_open_read(filename))
-        return false;
-
-    uint8_t *dst = (uint8_t *)data;
-    uint16_t got = 0u;
-    while (got < len)
-    {
-        uint16_t chunk = (uint16_t)((len - got > 256u) ? 256u : (len - got));
-        UCI_CMD = 0x01;
-        UCI_CMD = 0x04; /* READ_DATA */
-        UCI_CMD = (uint8_t)(chunk & 0xFFu);
-        UCI_CMD = (uint8_t)(chunk >> 8);
-        UCI_CTRL = 0x01;
-
-        uint8_t p = 64u;
-        uint16_t spins = 0u;
-        for (;;)
-        {
-            uint8_t st = UCI_CTRL;
-            if ((st & 0x31u) != 0x10u && (st & 0x01u) == 0u)
-                break;
-            if (++spins == 0u && --p == 0u)
-            {
-                UCI_CTRL = 0x04;
-                goto fail_close;
-            }
-        }
-        uint16_t read_now = 0u;
-        while ((UCI_CTRL & 0x80u) && got < len)
-        {
-            dst[got++] = UCI_RESP;
-            read_now++;
-        }
-        while (UCI_CTRL & 0x80u) (void)UCI_RESP;
-        while (UCI_CTRL & 0x40u) (void)UCI_STAT;
-        if (UCI_CTRL & 0x30u) UCI_CTRL = 0x02;
-        if (read_now == 0u)
-            break;
-    }
-
-fail_close:
-    uci_close();
-    return got == len;
 }
 
 void c64_print_u16(uint8_t col, uint8_t row, uint16_t val)

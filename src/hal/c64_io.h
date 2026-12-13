@@ -80,9 +80,10 @@ uint8_t  ui_poll_nav(void);
 
 /* UCI REU auto-loader & persistent file I/O (TYRIAN.SAV on SD/USB) */
 bool     uci_present(void);
+bool     uci_open_read(const char *filename);
+void     uci_close(void);
 bool     uci_load_reu(const char *filename, const char *expected_sig16);
 bool     uci_save_file(const char *filename, const void *data, uint16_t len);
-bool     uci_load_file(const char *filename, void *data, uint16_t len);
 
 /* Small numeric debug helper (prints 4-digit hex or 5-digit decimal on $0400) */
 void     c64_print_u16(uint8_t col, uint8_t row, uint16_t val);

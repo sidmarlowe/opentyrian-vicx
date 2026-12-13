@@ -290,8 +290,10 @@ def parse_episode_missions(data_dir: Path, ep: int, level_count: int):
         "Power": [1, 2, 3],
         "Shield": [1, 2, 3],
         "Opt1": [0],
+        "Opt2": [0],
     }
     in_shop = False
+    sec_id = 0
     seen_lvls = set()
 
     def parse_ints(parts):
@@ -311,6 +313,7 @@ def parse_episode_missions(data_dir: Path, ep: int, level_count: int):
                 cur_cubes = nums[1:5]
         elif s.startswith("]I["):
             in_shop = True
+            sec_id += 1
         elif in_shop and (s == "" or s.startswith("]") or s.startswith("*")):
             in_shop = False
         elif in_shop:
@@ -334,7 +337,7 @@ def parse_episode_missions(data_dir: Path, ep: int, level_count: int):
             if lvl_num < 1 or lvl_num > level_count:
                 continue
             # Deduplicate Story vs Arcade duplicate ]L[ lines in the same section
-            key = (name, lvl_num)
+            key = (sec_id, name)
             if key in seen_lvls:
                 continue
             seen_lvls.add(key)
@@ -344,6 +347,7 @@ def parse_episode_missions(data_dir: Path, ep: int, level_count: int):
                 return vals + [0] * (n - len(vals))
 
             missions.append({
+                "sec": sec_id,
                 "name": name[:23],
                 "lvl_file_num": lvl_num,
                 "song_id": max(0, song_id - 1) & 0xFF,
@@ -354,10 +358,28 @@ def parse_episode_missions(data_dir: Path, ep: int, level_count: int):
                 "rear": pad(shop["WeapR"], 6),
                 "shield": pad(shop["Shield"], 4),
                 "power": pad(shop["Power"], 4),
-                "opt": pad(shop["Opt1"], 6),
+                "opt_left": pad(shop["Opt1"], 6),
+                "opt_right": pad(shop["Opt2"], 6),
+                "alt_idx": 0xFF,
+                "next_idx": 0xFF,
             })
             if len(missions) >= MAX_MISSIONS_PER_EP:
                 break
+
+    # Link sequential next_idx and same-section branching pairs (e.g. ASTEROID1 / ASTEROID2)
+    i = 0
+    n_m = len(missions)
+    while i < n_m:
+        if i + 1 < n_m and missions[i + 1]["sec"] == missions[i]["sec"]:
+            nxt = (i + 2) if (i + 2) < n_m else 0xFF
+            missions[i]["alt_idx"] = i + 1
+            missions[i]["next_idx"] = nxt
+            missions[i + 1]["alt_idx"] = 0xFF
+            missions[i + 1]["next_idx"] = nxt
+            i += 2
+        else:
+            missions[i]["next_idx"] = (i + 1) if (i + 1) < n_m else 0xFF
+            i += 1
 
     return missions
 
@@ -936,6 +958,22 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
                 addrs.append(alloc(s))
                 spr2_count += 1
         spr2_banks.append(addrs)
+    # 5b. Pre-baked 50%-dithered Ship Shadow Sprite2 bank (from spriteSheet9)
+    ship_shadow_bank_id = len(spr2_banks)
+    shadow_addrs = []
+    for s in main_sheets[1]:
+        if not s:
+            shadow_addrs.append(0)
+        else:
+            sh = bytearray(len(s))
+            for y in range(14):
+                row = y * 12
+                for x in range(12):
+                    if s[row + x] != 0 and ((x ^ y) & 1):
+                        sh[row + x] = 0x01
+            shadow_addrs.append(alloc(bytes(sh)))
+            spr2_count += 1
+    spr2_banks.append(shadow_addrs)
     cursor = align256(cursor)
 
     spr2_top_dir = bytearray()
@@ -1019,13 +1057,17 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
                 rec.extend(m["rear"])                 # +43..48
                 rec.extend(m["shield"])               # +49..52
                 rec.extend(m["power"])                # +53..56
-                rec.extend(m["opt"])                  # +57..62
-                rec.append(1)                         # +63 valid
-                assert len(rec) == 64
+                rec.extend(m["opt_left"])             # +57..62
+                rec.extend(m["opt_right"])            # +63..68
+                rec.append(m["alt_idx"])              # +69
+                rec.append(m["next_idx"])             # +70
+                rec.append(1)                         # +71 valid
+                rec.extend(bytes(8))                  # +72..79 reserved
+                assert len(rec) == 80
                 missions_blob.extend(rec)
                 total_missions += 1
             else:
-                missions_blob.extend(bytes(64))
+                missions_blob.extend(bytes(80))
     missions_xram = alloc(bytes(missions_blob))
     cursor = align256(cursor)
 
@@ -1138,6 +1180,7 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         "#define TYR_BANK_SHOTS2       4u  /* spriteSheet12 */",
         "#define TYR_BANK_EXPLOSIONS   11u /* newsh6.shp */",
         f"#define TYR_BANK_DESTRUCT     {5 + NEWSH_CHARS.index('~')}u /* newsh~.shp */",
+        f"#define TYR_BANK_SHIP_SHADOW  {ship_shadow_bank_id}u /* 50%-dithered ship shadows */",
         "#define TYR_BANK_NEWSH_BASE   5u",
         "",
         "/* Level directory (4 episodes x 24 levels x 36 B) */",

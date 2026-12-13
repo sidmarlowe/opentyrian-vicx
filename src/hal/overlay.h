@@ -12,8 +12,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define OVL_RUN_ADDR     0x4B00u
-#define OVL_MAX_SIZE     0x5500u /* 21.75 KB */
+#define OVL_RUN_ADDR     0x4700u
+#define OVL_MAX_SIZE     0x5900u /* 22.25 KB */
 #define OVL_DIR_XRAM     0x000000UL
 
 typedef enum {
