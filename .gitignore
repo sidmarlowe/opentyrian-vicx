@@ -18,6 +18,7 @@ tyrian21/
 # Local credentials / device config (never committed)
 *-token.json
 c64u-token.json
+temp/
 
 # Python & OS noise
 __pycache__/
