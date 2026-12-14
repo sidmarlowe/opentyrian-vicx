@@ -15,6 +15,9 @@ static ovl_id_t active_overlay = OVL_ID_NONE;
 static ovl_dir_entry_t ovl_dir_cache[OVL_ID_COUNT];
 static bool ovl_dir_loaded = false;
 
+volatile uint8_t vicx_list_pending = 0u;
+volatile uint8_t vicx_list_seq     = 0u;
+
 bool vicx_detect(void)
 {
     vicx_unlock();
@@ -39,10 +42,36 @@ void vicx_dma_submit(uint8_t desc_idx, const vicx_dma_desc_t *desc)
 }
 
 __attribute__((noinline))
+void vicx_wait_vram_eq(uint8_t lo, uint8_t mid, uint8_t hi, uint8_t val)
+{
+    uint8_t lim = 0u; /* 256 checks (each waits for DMA_BUSY=0 + fresh P0 read) */
+    do {
+        while (VICX_DMA_CMD & VICX_DMA_BUSY)
+            ;
+        VICX_P0_ADDRL = lo;
+        VICX_P0_ADDRM = mid;
+        VICX_P0_ADDRH = hi;
+    } while (VICX_P0_DATA != val && --lim != 0u);
+}
+
+__attribute__((noinline))
+void vicx_wait_list_done(void)
+{
+    if (!vicx_list_pending)
+        return;
+    vicx_wait_vram_eq((uint8_t)(VRAM_DMA_DONE & 0xFFu),
+                      (uint8_t)((VRAM_DMA_DONE >> 8) & 0xFFu),
+                      (uint8_t)((VRAM_DMA_DONE >> 16) & 0x03u),
+                      vicx_list_seq);
+    vicx_list_pending = 0u;
+}
+
+__attribute__((noinline))
 void vicx_dma_run0(uint8_t op, uint8_t flags, uint32_t src, uint32_t dst,
                    uint16_t len, uint8_t fill)
 {
     VICX_IRQ_EN = 0u;
+    vicx_wait_list_done();
     vicx_dma_wait();
     vicx_p0_set(VICX_DMADESC, VICX_STEP_1);
     VICX_P0_DATA = op;
@@ -109,13 +138,14 @@ void vicx_load_palette_xram(uint32_t xram_addr)
 __attribute__((noinline))
 static void reu_xfer(uint16_t c64_addr, uint32_t xram_addr, uint16_t len, uint8_t cmd)
 {
-    /* Mask VIC-X frame IRQ via $D049 (stays pure C leaf for llvm-mos IPRA!)
-     * and wait for 32 consecutive non-busy $D05A reads before REU access. */
+    /* Mask VIC-X frame IRQ via $D049 (pure C call graph -> preserves llvm-mos IPRA!)
+     * and verify any pending async DMA list has written its VRAM_DMA_DONE sentinel. */
     VICX_IRQ_EN = 0u;
-    for (uint8_t k = 32u; k != 0u; )
+    vicx_wait_list_done();
+    for (uint8_t k = 16u; k != 0u; )
     {
         if (VICX_DMA_CMD & VICX_DMA_BUSY)
-            k = 32u;
+            k = 16u;
         else
             --k;
     }

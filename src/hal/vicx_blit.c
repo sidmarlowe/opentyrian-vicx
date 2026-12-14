@@ -13,15 +13,16 @@
 
 #include <string.h>
 
-/* Descriptor staging buffer in $E200-$F01F (256-byte aligned so no 32-byte
+/* Descriptor staging buffer in $E600-$F3FF (256-byte aligned so no 32-byte
  * descriptor crosses a page boundary; KERNAL unmapped via $01 = $35).
- * Extra +1 slot holds the VICX_DMA_NONE ($FF) list terminator. */
+ * Extra +2 slots hold the VRAM_DMA_DONE sentinel fill and VICX_DMA_NONE ($FF) terminator. */
 __attribute__((section(".staging"), aligned(256)))
-static vicx_dma_desc_t dma_stage[DMA_BATCH_MAX + 1u];
+static vicx_dma_desc_t dma_stage[DMA_BATCH_MAX + 2u];
 
 /* Dedicated 1 KB palette scratch so palette fades/filters never touch dma_stage */
 __attribute__((section(".staging")))
 static uint8_t pal_scratch[1024];
+static uint8_t upload_seq = 0u;
 
 /* Cached 40-byte Sprite2 presence bitmasks for active banks (0..3 enemy, 4..10 static) */
 #define SPR2_MASK_SLOTS 11u
@@ -38,7 +39,8 @@ static uint32_t cur_back_vram = VRAM_PLAY_BUF0;
 static uint16_t cur_clip_w = PLAY_W;
 static uint8_t  cur_clip_h = PLAY_H;
 static uint16_t cur_dst_stride = PLAY_STRIDE;
-static uint32_t cur_list_vram = VRAM_DMALIST;
+static uint8_t  cur_list_mid = (uint8_t)(VRAM_DMALIST >> 8);
+static uint8_t  cur_list_hi  = (uint8_t)(VRAM_DMALIST >> 16);
 static uint8_t  cur_batch_max = DMA_BATCH_MAX;
 static uint8_t  cur_double_buf = 0; /* 0=single menu, 1=gameplay $00000/$0BE00, 2=menu $00000/$10000 */
 static uint16_t fps_start_irq = 0;
@@ -69,8 +71,7 @@ static const int8_t font_ascii_map[93] = {
     49,50,51,52,53,54,55,56,57,58,59,66,81,67
 };
 
-/* Pre-initialize C64 staging slots once so bytes +19..+31 (trans=0, next=$FF,
- * +21..+31=0) stay permanently valid for linear 32-byte/desc DMA uploads. */
+/* Pre-initialize C64 staging slots, VRAM_DMA_DONE sentinel, and target VRAM list(s). */
 __attribute__((noinline))
 static void init_dma_stage(void)
 {
@@ -78,12 +79,20 @@ static void init_dma_stage(void)
     dma_ptr   = (uint8_t *)dma_stage;
     memset(dma_stage, 0, sizeof(dma_stage));
     uint8_t *p = &dma_stage[0].next;
-    for (uint8_t i = 0; i <= DMA_BATCH_MAX; ++i, p += sizeof(vicx_dma_desc_t))
+    for (uint8_t i = 0; i <= (uint8_t)(DMA_BATCH_MAX + 1u); ++i, p += sizeof(vicx_dma_desc_t))
         *p = VICX_DMA_NONE;
+    vicx_p0_set(VRAM_DMA_DONE, VICX_STEP_0);
+    VICX_P0_DATA = 0u;
+    vicx_list_pending = 0u;
+    vicx_list_seq     = 0u;
+    vicx_dma_fill_vram(cur_double_buf ? VRAM_DMALIST : VRAM_MENU_DMALIST,
+                       cur_double_buf ? 0x2500u : 0x0600u,
+                       VICX_DMA_NONE);
 }
 
 void vicx_mode_menu(void)
 {
+    vicx_wait_list_done();
     vicx_dma_wait();
     VICX_CTRL = 0;
     *(volatile uint8_t *)0xD020u = 0u;
@@ -94,7 +103,8 @@ void vicx_mode_menu(void)
     cur_clip_w = 320u;
     cur_clip_h = 200u;
     cur_dst_stride = 320u;
-    cur_list_vram = VRAM_MENU_DMALIST;
+    cur_list_mid = (uint8_t)(VRAM_MENU_DMALIST >> 8);
+    cur_list_hi  = (uint8_t)(VRAM_MENU_DMALIST >> 16);
     cur_batch_max = DMA_MENU_BATCH_MAX;
     init_dma_stage();
 
@@ -121,8 +131,10 @@ void vicx_enter_gameplay_state(void)
     cur_clip_w = PLAY_W;
     cur_clip_h = PLAY_H;
     cur_dst_stride = PLAY_STRIDE;
-    cur_list_vram = VRAM_DMALIST;
+    cur_list_mid = (uint8_t)(VRAM_DMALIST >> 8);
+    cur_list_hi  = (uint8_t)(VRAM_DMALIST >> 16);
     cur_batch_max = DMA_BATCH_MAX;
+    /* Pre-fill both VRAM_DMALIST ($1C900) and VRAM_DMALIST1 ($1E000..$1EDFF) with $FF */
     init_dma_stage();
     fps_start_irq = irq_frames;
     fps_frames = 0;
@@ -218,27 +230,50 @@ void blit_flush(void)
     if (dma_count == 0)
         return;
 
-    /* Append terminator descriptor (op = $FF stops VICX_DMA_LIST) */
-    *dma_ptr = VICX_DMA_NONE;
+    /* Wait for any prior async DMA list via VRAM_DMA_DONE sentinel BEFORE updating seq */
+    VICX_IRQ_EN = 0u;
+    vicx_wait_list_done();
 
-    /* Linear 32-byte/desc C64->VRAM upload (avoids 2D DMA on the C64 bus and
-     * zeros all 32 bytes of VICX_DMADESC). Waits for any prior async list first. */
-    uint16_t bytes = (uint16_t)((uint16_t)(dma_count + 1u) << 5);
+    /* Append 1-byte linear VRAM fill writing vicx_list_seq -> VRAM_DMA_DONE ($1FFF0),
+     * followed by VICX_DMA_NONE ($FF) list terminator + last-byte upload sentinel. */
+    if (++vicx_list_seq == 0u) vicx_list_seq = 1u;
+    if (++upload_seq == 0u)    upload_seq = 1u;
+    uint8_t *p = dma_ptr;
+    for (uint8_t k = 2u; k < 18u; ++k)
+        p[k] = 0u;
+    p[0]  = VICX_DMA_FILL;
+    p[1]  = VICX_DMA_DST_VRAM;
+    p[6]  = (uint8_t)(VRAM_DMA_DONE & 0xFFu);
+    p[7]  = (uint8_t)((VRAM_DMA_DONE >> 8) & 0xFFu);
+    p[8]  = (uint8_t)((VRAM_DMA_DONE >> 16) & 0xFFu);
+    p[10] = 1u;
+    p[18] = vicx_list_seq;
+    p[32] = VICX_DMA_NONE;
+    p[63] = upload_seq; /* very last byte of (dma_count + 2) * 32 linear upload */
+
+    /* Linear 32-byte/desc C64->VRAM upload + VRAM readback of the very last byte so
+     * VICX_DMA_LIST never starts before the $FF terminator has physically landed in VRAM. */
+    uint16_t bytes = (uint16_t)((uint16_t)(dma_count + 2u) << 5);
+    uint32_t dst_vram = ((uint32_t)cur_list_hi << 16) | ((uint16_t)cur_list_mid << 8);
     vicx_dma_run0(VICX_DMA_COPY, VICX_DMA_SRC_C64 | VICX_DMA_DST_VRAM,
-                  (uint16_t)dma_stage, cur_list_vram, bytes, 0u);
+                  (uint16_t)dma_stage, dst_vram, bytes, 0u);
+    VICX_IRQ_EN = 0u;
+    uint16_t last = (uint16_t)(((uint16_t)(dma_count + 2u) << 5) - 1u);
+    vicx_wait_vram_eq((uint8_t)last, (uint8_t)(cur_list_mid + (uint8_t)(last >> 8)),
+                      cur_list_hi, upload_seq);
 
     /* Point VICX_DMALIST ($2085C) at cur_list_vram. In gameplay, run asynchronously
      * on alternating VRAM lists ($1C900 / $1E000) so CPU work overlaps VIC-X DMA. */
-    VICX_IRQ_EN = 0u;
     vicx_p0_set(VICX_DMALIST, VICX_STEP_1);
-    VICX_P0_DATA = (uint8_t)(cur_list_vram & 0xFFu);
-    VICX_P0_DATA = (uint8_t)((cur_list_vram >> 8) & 0xFFu);
-    VICX_P0_DATA = (uint8_t)((cur_list_vram >> 16) & 0xFFu);
+    VICX_P0_DATA = 0u;
+    VICX_P0_DATA = cur_list_mid;
+    VICX_P0_DATA = cur_list_hi;
+    vicx_list_pending = 1u;
     VICX_DMA_CMD = VICX_DMA_LIST;
     if (cur_double_buf == 1u)
-        cur_list_vram ^= (VRAM_DMALIST ^ VRAM_DMALIST1);
+        cur_list_mid ^= (uint8_t)((VRAM_DMALIST ^ VRAM_DMALIST1) >> 8);
     else
-        vicx_dma_wait();
+        vicx_wait_list_done();
     VICX_IRQ_EN = 0x04u;
 
     frame_blit_total += dma_count;
@@ -249,7 +284,10 @@ void blit_flush(void)
 void blit_end_frame_finish(void)
 {
     blit_flush();
+    VICX_IRQ_EN = 0u;
+    vicx_wait_list_done();
     vicx_dma_wait();
+    VICX_IRQ_EN = 0x04u;
     last_frame_blits = frame_blit_total;
 }
 
@@ -525,12 +563,14 @@ static uint8_t *spr2_mask_ptr(uint8_t slot)
 void blit_sprite2x2_bank(int16_t x, int16_t y,
                          const spr2_bank_info_t *bank, uint16_t gr_1based)
 {
-    for (uint8_t r = 0; r < 2u; ++r, gr_1based += 19u, y += 14)
+    for (uint8_t r = 0; r < 2u; ++r, gr_1based += 17u, y += 14)
     {
-        uint32_t a0 = asset_get_spr2_addr(bank, gr_1based);
-        if (a0) blit_sprite2(x, y, a0);
-        uint32_t a1 = asset_get_spr2_addr(bank, (uint16_t)(gr_1based + 1u));
-        if (a1) blit_sprite2((int16_t)(x + 12), y, a1);
+        for (uint8_t c = 0; c < 2u; ++c, ++gr_1based)
+        {
+            uint32_t a = asset_get_spr2_addr(bank, gr_1based);
+            if (a)
+                blit_sprite2(c ? (int16_t)(x + 12) : x, y, a);
+        }
     }
 }
 
@@ -545,9 +585,9 @@ static uint16_t hud_tile_id(uint8_t col, uint8_t row)
     {
         if (col < 33u)
             return 0u;
-        return (uint16_t)(1u + (uint16_t)row * 7u + (uint16_t)(col - 33u));
+        return (uint16_t)((((uint16_t)row << 3) - row) + (uint8_t)(col - 32u));
     }
-    return (uint16_t)(1u + 23u * 7u + (uint16_t)(row - 23u) * 40u + (uint16_t)col);
+    return (uint16_t)((row == 23u ? 162u : 202u) + col);
 }
 
 __attribute__((noinline))
@@ -702,8 +742,9 @@ void hud_update_fps(void)
     {
         /* Draw static "FPS" label once inside the HUD sidebar well (x=268..314, y=118..126) */
         hud_fill_rect(270u, 119u, 43u, 7u, HUD_OPAQUE_BLACK);
-        for (uint8_t k = 0; k < 3u; ++k)
-            hud_draw_tiny_glyph((uint16_t)(275u + (uint16_t)k * 5u), 120u, (uint8_t)(10u + k));
+        uint16_t gx = 275u;
+        for (uint8_t k = 10u; k < 13u; ++k, gx += 5u)
+            hud_draw_tiny_glyph(gx, 120u, k);
     }
     fps_last_shown = fps;
 
