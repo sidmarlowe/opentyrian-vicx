@@ -41,17 +41,12 @@ c64u_turbo_enable:
     rts
 
 /* void vicx_dma_wait(void)
- * Poll $D05A bit 7 for 16 consecutive non-busy reads (~16 us on 1-MHz I/O bus).
- * DMA list & upload completion are additionally verified via VRAM sentinels. */
+ * Poll $D05A bit 7 (VICX_DMA_BUSY) until the blitter engine is idle. */
 .global vicx_dma_wait
 vicx_dma_wait:
 1:
-    ldx #16
-2:
     lda 0xD05A
     bmi 1b
-    dex
-    bne 2b
     rts
 
 /* void vicx_wait_vblank(void)

@@ -26,8 +26,8 @@
 #define VRAM_PLAY_BUF1     0x0BE00UL /* 48,576 B ($0BE00-$17BBF) */
 #define VRAM_HUD_MAP       0x17C00UL /*  4,096 B ($17C00-$18BFF, 64x32x2) */
 #define VRAM_HUD_TILES     0x18C00UL /* 15,488 B ($18C00-$1C87F, 242x64) */
-#define VRAM_DMALIST       0x1C900UL /*  3,584 B ($1C900-$1D6FF, batch A, 112 descs) */
-#define VRAM_DMALIST1      0x1E000UL /*  3,584 B ($1E000-$1EDFF, batch B, 112 descs) */
+#define VRAM_DMALIST       0x1C900UL /*  3,552 B ($1C900-$1D6DF, batch A, 111 descs) */
+#define VRAM_DMALIST1      0x1E000UL /*  3,552 B ($1E000-$1EDDF, batch B, 111 descs) */
 
 /* Menu/Shop Mode 128 KB VRAM layout */
 #define VRAM_MENU_SCREEN   0x00000UL /* 64,000 B ($00000-$0F9FF, 320x200) */
@@ -50,7 +50,7 @@
 #define TYR_SPR1_WEAPONS   6u
 
 /* Maximum user descriptors staged in C64 RAM ($E600, 256-B aligned) before flush.
- * +2 extra slots hold the 1-byte VRAM_DMA_DONE sentinel fill and VICX_DMA_NONE terminator. */
+ * +1 extra slot holds the VICX_DMA_NONE ($FF) list terminator. */
 #define DMA_BATCH_MAX      110u
 #define DMA_MENU_BATCH_MAX 45u
 

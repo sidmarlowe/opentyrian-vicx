@@ -53,6 +53,14 @@
 #define VICX_CTRL_PALMAP  0x08
 #define VICX_CTRL_BGTRANS 0x10
 
+/* IRQ bits ($D049 / $D04A) */
+#define VICX_IRQ_DMA      0x02
+#define VICX_IRQ_FRAME    0x04
+#define VICX_IRQ_FAULT    0x08
+
+/* CAP_BLIT ($D05B) bits */
+#define VICX_BLIT_FAULT   0x80
+
 /* CAP_FEAT bits */
 #define VICX_FEAT_TILES   0x01
 #define VICX_FEAT_BITMAP  0x02
@@ -114,6 +122,7 @@
 #define VICX_DMA_NONE      0xFF
 #define VICX_DMA_BUSY      0x80
 #define VICX_DMA_LIST      0x04
+#define VICX_DMA_PROTECT   0x08
 
 /* --- REU registers ($DF00-$DF0A) --- */
 #define REU_STATUS         (*(volatile uint8_t *)0xDF00)
@@ -169,11 +178,8 @@ typedef struct __attribute__((packed)) {
 #define TYR_REU_SIZE       0x1000000UL
 #define TYR_REU_SIG_ADDR   0x0FFFFF0UL
 
-/* Hardware DMA list completion sentinel byte in top of 128 KB VRAM */
-#define VRAM_DMA_DONE      0x1FFF0UL
-
-extern volatile uint8_t vicx_list_pending;
-extern volatile uint8_t vicx_list_seq;
+/* Command byte for starting DMA lists ($0C protected on 0.1.3+, $04 on older cores) */
+extern uint8_t vicx_dma_list_cmd;
 
 /* HAL functions (implemented in src/hal/vicx_hal.S & src/hal/vicx_hal.c) */
 void     vicx_unlock(void);
@@ -183,8 +189,6 @@ void     c64u_turbo_enable(void);
 
 void     vicx_p0_set(uint32_t addr, uint8_t step);
 void     vicx_dma_wait(void);
-void     vicx_wait_vram_eq(uint8_t lo, uint8_t mid, uint8_t hi, uint8_t val);
-void     vicx_wait_list_done(void);
 void     vicx_dma_submit(uint8_t desc_idx, const vicx_dma_desc_t *desc);
 void     vicx_dma_run0(uint8_t op, uint8_t flags, uint32_t src, uint32_t dst,
                        uint16_t len, uint8_t fill);
