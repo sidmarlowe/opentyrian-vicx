@@ -128,8 +128,9 @@
 #define REU_IRQ            (*(volatile uint8_t *)0xDF09)
 #define REU_CTRL           (*(volatile uint8_t *)0xDF0A)
 
-#define REU_CMD_C64_TO_REU 0x90
-#define REU_CMD_REU_TO_C64 0x91
+/* Use REU autoload (bit 5 = 1: $B0/$B1) to avoid C64U turbo 1-byte post-buffer clobber */
+#define REU_CMD_C64_TO_REU 0xB0
+#define REU_CMD_REU_TO_C64 0xB1
 
 /* --- C64 Ultimate turbo registers --- */
 #define U64_TURBO_EN       (*(volatile uint8_t *)0xD030)
