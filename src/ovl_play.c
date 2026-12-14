@@ -350,47 +350,41 @@ SEC_OVL_PLAY static void draw_bg_layer(uint8_t layer)
     }
 }
 
-/* --- Explosions (authentic OpenTyrian varz.c explosion_data & 2x2 quadrants) --- */
+/* --- Explosions (authentic OpenTyrian varz.c explosion_data & unified 2x2 slots) --- */
 
-static const uint8_t exp_spr[11] = {
-    144u, 120u, 190u, 209u, 152u, 171u, 133u, 1u, 20u, 39u, 58u
-};
+static const uint8_t exp_spr[4] = { 144u, 120u, 190u, 1u };
 
 __attribute__((noinline))
 SEC_OVL_PLAY static void spawn_explosion(int16_t x, int16_t y, uint8_t type)
 {
-    if ((uint16_t)(y + 15) >= 205u)
+    if ((uint16_t)(y + 28) >= 221u)
         return;
     tyr_explosion_t *ex = g_explosions;
-    for (uint8_t i = 0; i < TYR_MAX_EXPLOSIONS; ++i, ++ex)
+    uint8_t i = 0u;
+    for (; i < TYR_MAX_EXPLOSIONS; ++i, ++ex)
     {
         if (ex->ttl == 0u)
-        {
-            tmp_ex.x       = x;
-            tmp_ex.y       = y;
-            tmp_ex.sprite  = exp_spr[type];
-            tmp_ex.ttl     = (type == 0u) ? 7u : 12u;
-            tmp_ex.delta_y = 0;
-            tmp_ex.flags   = 0u;
-            *ex = tmp_ex;
-            return;
-        }
+            break;
     }
+    if (i == TYR_MAX_EXPLOSIONS)
+        ex = g_explosions;
+    tmp_ex.x       = x;
+    tmp_ex.y       = y;
+    tmp_ex.sprite  = exp_spr[type];
+    tmp_ex.ttl     = (type == 0u) ? 7u : 12u;
+    tmp_ex.delta_y = 0;
+    tmp_ex.flags   = (type >= 2u) ? (uint8_t)(type - 1u) : 0u;
+    *ex = tmp_ex;
 }
 
 __attribute__((noinline))
 SEC_OVL_PLAY static void spawn_explosion_large(bool ground, uint8_t explo_num, int16_t x, int16_t y)
 {
-    static const int8_t  qx[4] = { -6,   6, -6, 6 };
-    static const int8_t  qy[4] = { -14, -14, 0, 0 };
-    static const uint8_t qb[4] = {  0u,  2u, 1u, 3u };
-
     if (y < -14)
         return;
-    /* All 4 aligned 12x14 quadrants of a Tyrian 24x28 explosion! */
-    uint8_t b = ground ? 2u : 7u;
-    for (uint8_t q = 0; q < 4u; ++q)
-        spawn_explosion((int16_t)(x + qx[q]), (int16_t)(y + qy[q]), (uint8_t)(b + qb[q]));
+    /* Single unified 2x2 explosion slot at top-left (x-6, y-14) so all 4 quadrants
+     * always spawn, clip, and expire together. */
+    spawn_explosion((int16_t)(x - 6), (int16_t)(y - 14), ground ? 2u : 3u);
 
     uint8_t big = 0u;
     if (explo_num > 10u)
@@ -481,10 +475,12 @@ SEC_OVL_PLAY static void update_and_draw_explosions(void)
             continue;
         }
 
-        uint32_t addr = asset_get_spr2_addr(&g_state.bank_explosions, (uint16_t)(ex->sprite + 1u));
-        if (addr)
-            blit_sprite2(ex->x, ex->y, addr);
-
+        uint16_t sp = (uint16_t)(ex->sprite + 1u);
+        if (ex->flags == 0u)
+            blit_sprite2(ex->x, ex->y, asset_get_spr2_addr(&g_state.bank_explosions, sp));
+        else
+            blit_sprite2x2_step(ex->x, ex->y, &g_state.bank_explosions, sp,
+                                (ex->flags == 1u) ? -38 : 38);
         ex->ttl--;
     }
 }

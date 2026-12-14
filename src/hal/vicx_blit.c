@@ -558,18 +558,21 @@ static uint8_t *spr2_mask_ptr(uint8_t slot)
     return &spr2_masks[0][0] + ofs;
 }
 
+void blit_sprite2x2_step(int16_t x, int16_t y,
+                         const spr2_bank_info_t *bank, uint16_t gr_1based, int8_t cstep)
+{
+    for (uint8_t r = 0; r < 2u; ++r, gr_1based += 19u, y += 14)
+    {
+        blit_sprite2(x, y, asset_get_spr2_addr(bank, gr_1based));
+        blit_sprite2((int16_t)(x + 12), y,
+                     asset_get_spr2_addr(bank, (uint16_t)(gr_1based + cstep)));
+    }
+}
+
 void blit_sprite2x2_bank(int16_t x, int16_t y,
                          const spr2_bank_info_t *bank, uint16_t gr_1based)
 {
-    for (uint8_t r = 0; r < 2u; ++r, gr_1based += 17u, y += 14)
-    {
-        for (uint8_t c = 0; c < 2u; ++c, ++gr_1based)
-        {
-            uint32_t a = asset_get_spr2_addr(bank, gr_1based);
-            if (a)
-                blit_sprite2(c ? (int16_t)(x + 12) : x, y, a);
-        }
-    }
+    blit_sprite2x2_step(x, y, bank, gr_1based, 1);
 }
 
 /* Map HUD pixel coordinate (x, y) in 320x200 -> unique tile ID (1..241) in Layer 1.

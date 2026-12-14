@@ -100,6 +100,8 @@ void     blit_fill_clip(int16_t x, int16_t y, uint16_t w, uint16_t h, uint8_t co
 void     blit_tile24x28_opaque(int16_t x, int16_t y, uint32_t xram_src);
 void     blit_tile24x28_masked(int16_t x, int16_t y, uint32_t xram_src);
 void     blit_sprite2(int16_t x, int16_t y, uint32_t xram_src);
+void     blit_sprite2x2_step(int16_t x, int16_t y,
+                             const spr2_bank_info_t *bank, uint16_t gr_1based, int8_t cstep);
 void     blit_sprite2x2_bank(int16_t x, int16_t y,
                              const spr2_bank_info_t *bank, uint16_t gr_1based);
 void     blit_spr1(int16_t x, int16_t y, uint8_t table, uint8_t index);
