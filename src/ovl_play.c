@@ -2449,9 +2449,10 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         g_state.boss_cur_hp  = 0u;
         fx.enemies_on_screen = 0u;
 
-        /* Layer 1 ground tiles: col c at (c - 3)*24 + map_x1_ofs (locked 1:1 with ground enemies!).
-         * Batches auto-flush synchronously at DMA_BATCH_MAX (110) with VIC-X IRQs masked. */
+        /* Layer 1 ground tiles: flush asynchronously onto VRAM_DMALIST ($1C900) so VIC-X
+         * blits BG1 in parallel with stars, BG2/BG3, and enemy CPU logic (IRQs masked). */
         draw_bg_layer(0u);
+        blit_flush();
         update_and_draw_stars();
 
         /* Layer 2 (clouds/structures) when behind ground enemies (bg2_over == 0 or 3) */
@@ -2481,6 +2482,10 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         /* Top enemies (slots 50..74) when !top_enemy_over */
         if (!fx.top_enemy_over)
             update_and_draw_enemies(50u);
+
+        /* Flush BG2/BG3 + enemies asynchronously onto alternating VRAM list so VIC-X blits
+         * in parallel with zero-REU shot, collision, ship, sidekick, and explosion CPU work! */
+        blit_flush();
 
         /* Player shots & Enemy shots */
         update_and_draw_pshots();

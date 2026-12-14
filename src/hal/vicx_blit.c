@@ -23,7 +23,6 @@ static vicx_dma_desc_t dma_stage[DMA_BATCH_MAX + 2u];
 __attribute__((section(".staging")))
 static uint8_t pal_scratch[1024];
 static uint8_t upload_seq = 0u;
-static uint8_t list_seq   = 0u;
 
 /* Cached 40-byte Sprite2 presence bitmasks for active banks (0..3 enemy, 4..10 static) */
 #define SPR2_MASK_SLOTS 11u
@@ -84,14 +83,16 @@ static void init_dma_stage(void)
         *p = VICX_DMA_NONE;
     vicx_p0_set(VRAM_DMA_DONE, VICX_STEP_0);
     VICX_P0_DATA = 0u;
-    list_seq     = 0u;
+    vicx_list_pending = 0u;
+    vicx_list_seq     = 0u;
     vicx_dma_fill_vram(cur_double_buf ? VRAM_DMALIST : VRAM_MENU_DMALIST,
-                       cur_double_buf ? 0x0E00u : 0x0600u,
+                       cur_double_buf ? 0x2500u : 0x0600u,
                        VICX_DMA_NONE);
 }
 
 void vicx_mode_menu(void)
 {
+    vicx_wait_list_done();
     vicx_dma_wait();
     VICX_CTRL = 0;
     *(volatile uint8_t *)0xD020u = 0u;
@@ -133,7 +134,7 @@ void vicx_enter_gameplay_state(void)
     cur_list_mid = (uint8_t)(VRAM_DMALIST >> 8);
     cur_list_hi  = (uint8_t)(VRAM_DMALIST >> 16);
     cur_batch_max = DMA_BATCH_MAX;
-    /* Pre-fill VRAM_DMALIST ($1C900..$1D6FF) with $FF */
+    /* Pre-fill both VRAM_DMALIST ($1C900) and VRAM_DMALIST1 ($1E000..$1EDFF) with $FF */
     init_dma_stage();
     fps_start_irq = irq_frames;
     fps_frames = 0;
@@ -229,10 +230,14 @@ void blit_flush(void)
     if (dma_count == 0)
         return;
 
-    /* Append 1-byte linear VRAM fill writing list_seq -> VRAM_DMA_DONE ($1FFF0),
+    /* Wait for any prior async DMA list via VRAM_DMA_DONE sentinel BEFORE updating seq.
+     * Also re-enables VICX_IRQ_EN ($04) while blitter is idle so any latched 60 Hz tick runs. */
+    vicx_wait_list_done();
+
+    /* Append 1-byte linear VRAM fill writing vicx_list_seq -> VRAM_DMA_DONE ($1FFF0),
      * followed by VICX_DMA_NONE ($FF) list terminator + last-byte upload sentinel. */
-    if (++list_seq == 0u)   list_seq = 1u;
-    if (++upload_seq == 0u) upload_seq = 1u;
+    if (++vicx_list_seq == 0u) vicx_list_seq = 1u;
+    if (++upload_seq == 0u)    upload_seq = 1u;
     uint8_t *p = dma_ptr;
     for (uint8_t k = 2u; k < 18u; ++k)
         p[k] = 0u;
@@ -242,7 +247,7 @@ void blit_flush(void)
     p[7]  = (uint8_t)((VRAM_DMA_DONE >> 8) & 0xFFu);
     p[8]  = (uint8_t)((VRAM_DMA_DONE >> 16) & 0xFFu);
     p[10] = 1u;
-    p[18] = list_seq;
+    p[18] = vicx_list_seq;
     p[32] = VICX_DMA_NONE;
     p[63] = upload_seq; /* very last byte of (dma_count + 2) * 32 linear upload */
 
@@ -257,18 +262,19 @@ void blit_flush(void)
     vicx_wait_vram_eq((uint8_t)last, (uint8_t)(cur_list_mid + (uint8_t)(last >> 8)),
                       cur_list_hi, upload_seq);
 
-    /* Point VICX_DMALIST ($2085C) at cur_list_vram and run synchronously with VIC-X
-     * frame IRQs masked until the VRAM_DMA_DONE sentinel byte retires in VRAM. */
+    /* Point VICX_DMALIST ($2085C) at cur_list_vram. In gameplay, launch asynchronously
+     * on alternating VRAM lists ($1C900 / $1E000) with VICX_IRQ_EN = 0 kept masked until
+     * vicx_wait_list_done() confirms VRAM_DMA_DONE has retired, overlapping CPU + blitter! */
     vicx_p0_set(VICX_DMALIST, VICX_STEP_1);
     VICX_P0_DATA = 0u;
     VICX_P0_DATA = cur_list_mid;
     VICX_P0_DATA = cur_list_hi;
+    vicx_list_pending = 1u;
     VICX_DMA_CMD = VICX_DMA_LIST;
-    vicx_wait_vram_eq((uint8_t)(VRAM_DMA_DONE & 0xFFu),
-                      (uint8_t)((VRAM_DMA_DONE >> 8) & 0xFFu),
-                      (uint8_t)((VRAM_DMA_DONE >> 16) & 0x03u),
-                      list_seq);
-    VICX_IRQ_EN = 0x04u;
+    if (cur_double_buf == 1u)
+        cur_list_mid ^= (uint8_t)((VRAM_DMALIST ^ VRAM_DMALIST1) >> 8);
+    else
+        vicx_wait_list_done();
 
     frame_blit_total += dma_count;
     dma_count = 0;
@@ -278,6 +284,7 @@ void blit_flush(void)
 void blit_end_frame_finish(void)
 {
     blit_flush();
+    vicx_wait_list_done();
     vicx_dma_wait();
     last_frame_blits = frame_blit_total;
 }

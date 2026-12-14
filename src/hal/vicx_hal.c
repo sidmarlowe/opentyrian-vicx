@@ -15,6 +15,9 @@ static ovl_id_t active_overlay = OVL_ID_NONE;
 static ovl_dir_entry_t ovl_dir_cache[OVL_ID_COUNT];
 static bool ovl_dir_loaded = false;
 
+volatile uint8_t vicx_list_pending = 0u;
+volatile uint8_t vicx_list_seq     = 0u;
+
 bool vicx_detect(void)
 {
     vicx_unlock();
@@ -58,9 +61,24 @@ void vicx_wait_vram_eq(uint8_t lo, uint8_t mid, uint8_t hi, uint8_t val)
 }
 
 __attribute__((noinline))
+void vicx_wait_list_done(void)
+{
+    if (!vicx_list_pending)
+        return;
+    vicx_wait_vram_eq((uint8_t)(VRAM_DMA_DONE & 0xFFu),
+                      (uint8_t)((VRAM_DMA_DONE >> 8) & 0xFFu),
+                      (uint8_t)((VRAM_DMA_DONE >> 16) & 0x03u),
+                      vicx_list_seq);
+    vicx_list_pending = 0u;
+    /* Blitter is now idle; re-enable VIC-X frame IRQ so any latched 60 Hz tick runs cleanly */
+    VICX_IRQ_EN = 0x04u;
+}
+
+__attribute__((noinline))
 void vicx_dma_run0(uint8_t op, uint8_t flags, uint32_t src, uint32_t dst,
                    uint16_t len, uint8_t fill)
 {
+    vicx_wait_list_done();
     VICX_IRQ_EN = 0u;
     vicx_dma_wait();
     vicx_p0_set(VICX_DMADESC, VICX_STEP_1);
@@ -128,8 +146,9 @@ void vicx_load_palette_xram(uint32_t xram_addr)
 __attribute__((noinline))
 static void reu_xfer(uint16_t c64_addr, uint32_t xram_addr, uint16_t len, uint8_t cmd)
 {
-    /* Mask VIC-X frame IRQ via $D049 (pure C leaf -> preserves llvm-mos IPRA!)
-     * and verify $D05A is non-busy before issuing REU transfer. */
+    /* Drain any pending async DMA list (unmasking IRQs while idle), then mask VIC-X
+     * frame IRQ via $D049 and verify $D05A is non-busy before issuing REU transfer. */
+    vicx_wait_list_done();
     VICX_IRQ_EN = 0u;
     for (uint8_t k = 16u; k != 0u; )
     {
