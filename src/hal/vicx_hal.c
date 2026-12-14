@@ -62,6 +62,8 @@ void vicx_dma_run0(uint8_t op, uint8_t flags, uint32_t src, uint32_t dst,
     VICX_P0_DATA = fill;
     VICX_P0_DATA = 0u;
     VICX_P0_DATA = VICX_DMA_NONE;
+    for (uint8_t z = 0; z < 11u; ++z)
+        VICX_P0_DATA = 0u;
     VICX_DMA_CMD = 0u;
     vicx_dma_wait();
     VICX_IRQ_EN = 0x04u;

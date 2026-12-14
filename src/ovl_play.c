@@ -173,20 +173,24 @@ SEC_OVL_PLAY static void fetch_strip(uint8_t layer)
         if (ofs >= wrap) ofs -= wrap;
     }
 
-    if (layer == 0u)
-    {
-        strip_flags[0] = 1u;
-        return;
-    }
-
-    uint8_t mask = 0u;
+    uint8_t mask = (layer == 0u) ? 1u : 0u;
     const uint8_t *fl = (layer == 1u) ? g_bg2_opaque : g_bg3_opaque;
     uint8_t total = (layer == 2u) ? 120u : 112u;
     for (uint8_t i = 0; i < total; ++i)
     {
         uint8_t s = dst[i];
-        if (s < 72u)
+        if (s >= 72u)
+        {
+            if (layer == 0u)
+            {
+                map_cached_row[0] = 0xFFFFu;
+                dst[i] = 0u;
+            }
+        }
+        else if (layer != 0u)
+        {
             mask |= fl[s];
+        }
     }
     strip_flags[layer] = mask;
 }
@@ -2445,8 +2449,11 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         g_state.boss_cur_hp  = 0u;
         fx.enemies_on_screen = 0u;
 
-        /* Layer 1 ground tiles: col c at (c - 3)*24 + map_x1_ofs (locked 1:1 with ground enemies!) */
+        /* Layer 1 ground tiles: col c at (c - 3)*24 + map_x1_ofs (locked 1:1 with ground enemies!).
+         * Always flush BG1 immediately (~70-96 descs) so VIC-X blits BG1 asynchronously on
+         * VRAM_DMALIST while the 6502 CPU builds BG2, enemies, shots, and collisions in parallel. */
         draw_bg_layer(0u);
+        blit_flush();
         update_and_draw_stars();
 
         /* Layer 2 (clouds/structures) when behind ground enemies (bg2_over == 0 or 3) */

@@ -13,10 +13,15 @@
 
 #include <string.h>
 
-/* Descriptor staging buffer in $E000-$FBFF (KERNAL unmapped via $01 = $35).
+/* Descriptor staging buffer in $E200-$F01F (256-byte aligned so no 32-byte
+ * descriptor crosses a page boundary; KERNAL unmapped via $01 = $35).
  * Extra +1 slot holds the VICX_DMA_NONE ($FF) list terminator. */
-__attribute__((section(".staging")))
+__attribute__((section(".staging"), aligned(256)))
 static vicx_dma_desc_t dma_stage[DMA_BATCH_MAX + 1u];
+
+/* Dedicated 1 KB palette scratch so palette fades/filters never touch dma_stage */
+__attribute__((section(".staging")))
+static uint8_t pal_scratch[1024];
 
 /* Cached 40-byte Sprite2 presence bitmasks for active banks (0..3 enemy, 4..10 static) */
 #define SPR2_MASK_SLOTS 11u
@@ -64,20 +69,17 @@ static const int8_t font_ascii_map[93] = {
     49,50,51,52,53,54,55,56,57,58,59,66,81,67
 };
 
-/* Pre-initialize VRAM DMA list slots once so bytes +19..+31 (trans=0, next=$FF,
- * +21..+31=0) stay permanently valid; blit_flush() then uploads only 19 bytes/desc. */
+/* Pre-initialize C64 staging slots once so bytes +19..+31 (trans=0, next=$FF,
+ * +21..+31=0) stay permanently valid for linear 32-byte/desc DMA uploads. */
 __attribute__((noinline))
-static void init_vram_dmalist(uint32_t vram_addr, uint8_t max_descs)
+static void init_dma_stage(void)
 {
     dma_count = 0u;
     dma_ptr   = (uint8_t *)dma_stage;
     memset(dma_stage, 0, sizeof(dma_stage));
     uint8_t *p = &dma_stage[0].next;
-    for (uint8_t i = 0; i <= max_descs; ++i, p += sizeof(vicx_dma_desc_t))
+    for (uint8_t i = 0; i <= DMA_BATCH_MAX; ++i, p += sizeof(vicx_dma_desc_t))
         *p = VICX_DMA_NONE;
-    vicx_dma_run0(VICX_DMA_COPY, VICX_DMA_SRC_C64 | VICX_DMA_DST_VRAM,
-                  (uint16_t)dma_stage, vram_addr,
-                  (uint16_t)((uint16_t)(max_descs + 1u) << 5), 0);
 }
 
 void vicx_mode_menu(void)
@@ -94,7 +96,7 @@ void vicx_mode_menu(void)
     cur_dst_stride = 320u;
     cur_list_vram = VRAM_MENU_DMALIST;
     cur_batch_max = DMA_MENU_BATCH_MAX;
-    init_vram_dmalist(VRAM_MENU_DMALIST, DMA_MENU_BATCH_MAX);
+    init_dma_stage();
 
     vicx_set_layer0_bitmap8(VRAM_MENU_SCREEN, 320u);
 
@@ -121,7 +123,7 @@ void vicx_enter_gameplay_state(void)
     cur_dst_stride = PLAY_STRIDE;
     cur_list_vram = VRAM_DMALIST;
     cur_batch_max = DMA_BATCH_MAX;
-    init_vram_dmalist(VRAM_DMALIST, DMA_BATCH_MAX);
+    init_dma_stage();
     fps_start_irq = irq_frames;
     fps_frames = 0;
     fps_last_shown = 0xFFu;
@@ -145,7 +147,7 @@ uint8_t vicx_cur_back_buf(void)
 
 void vicx_fade_palette_xram(uint32_t pal_xram, uint8_t steps, bool fade_in)
 {
-    uint8_t *src = (uint8_t *)dma_stage;
+    uint8_t *src = pal_scratch;
     reu_read(src, pal_xram, 1024u);
     (void)steps;
 
@@ -178,8 +180,8 @@ void vicx_pal_filter(uint32_t pal_xram, int8_t hue, int8_t bright)
         return;
     }
 
-    /* Cache base palette into dma_stage scratch (safe: called during VBlank after flush) */
-    uint8_t *base = (uint8_t *)dma_stage;
+    /* Cache base palette into dedicated scratch (never touches dma_stage) */
+    uint8_t *base = pal_scratch;
     reu_read(base, pal_xram, 1024u);
 
     vicx_p0_set(VICX_PALETTE, VICX_STEP_1);
@@ -219,46 +221,24 @@ void blit_flush(void)
     /* Append terminator descriptor (op = $FF stops VICX_DMA_LIST) */
     *dma_ptr = VICX_DMA_NONE;
 
-    /* Run upload + DMA list synchronously with VIC-X frame IRQ masked ($D049;
-     * pending IRQ stays latched in $D04A and services SID immediately on restore)
-     * so neither IRQ register access nor a subsequent flush can collide with DMA. */
+    /* Linear 32-byte/desc C64->VRAM upload (avoids 2D DMA on the C64 bus and
+     * zeros all 32 bytes of VICX_DMADESC). Waits for any prior async list first. */
+    uint16_t bytes = (uint16_t)((uint16_t)(dma_count + 1u) << 5);
+    vicx_dma_run0(VICX_DMA_COPY, VICX_DMA_SRC_C64 | VICX_DMA_DST_VRAM,
+                  (uint16_t)dma_stage, cur_list_vram, bytes, 0u);
+
+    /* Point VICX_DMALIST ($2085C) at cur_list_vram. In gameplay, run asynchronously
+     * on alternating VRAM lists ($1C900 / $1E000) so CPU work overlaps VIC-X DMA. */
     VICX_IRQ_EN = 0u;
-    vicx_dma_wait();
-
-    /* 2D copy ONLY bytes +0..+18 (19 B/desc, stride 32) from C64 RAM -> VRAM_DMALIST.
-     * Bytes +19..+31 (trans=0, next=$FF, +21..+31=0) were pre-initialized once.
-     * Cuts 1-MHz C64-bus stall time by 41% vs full 32-byte linear copy. */
-    vicx_p0_set(VICX_DMADESC, VICX_STEP_1);
-    VICX_P0_DATA = VICX_DMA_COPY;                                      /* +0 op */
-    VICX_P0_DATA = VICX_DMA_SRC_C64 | VICX_DMA_DST_VRAM | VICX_DMA_2D; /* +1 flags */
-    VICX_P0_DATA = (uint8_t)((uint16_t)dma_stage & 0xFFu);             /* +2 src lo */
-    VICX_P0_DATA = (uint8_t)((uint16_t)dma_stage >> 8);                /* +3 src mid */
-    VICX_P0_DATA = 0;                                                  /* +4 src hi */
-    VICX_P0_DATA = 0;                                                  /* +5 src b3 */
-    VICX_P0_DATA = (uint8_t)(cur_list_vram & 0xFFu);                   /* +6 dst lo */
-    VICX_P0_DATA = (uint8_t)((cur_list_vram >> 8) & 0xFFu);            /* +7 dst mid */
-    VICX_P0_DATA = (uint8_t)((cur_list_vram >> 16) & 0xFFu);           /* +8 dst hi */
-    VICX_P0_DATA = 0;                                                  /* +9 dst b3 */
-    VICX_P0_DATA = 19u;                                                /* +10 len lo */
-    VICX_P0_DATA = 0u;                                                 /* +11 len hi */
-    VICX_P0_DATA = (uint8_t)(dma_count + 1u);                          /* +12 height lo */
-    VICX_P0_DATA = 0u;                                                 /* +13 height hi */
-    VICX_P0_DATA = 32u; VICX_P0_DATA = 0u;                             /* +14..15 sstride */
-    VICX_P0_DATA = 32u; VICX_P0_DATA = 0u;                             /* +16..17 dstride */
-    VICX_P0_DATA = 0;                                                  /* +18 fill */
-    VICX_P0_DATA = 0;                                                  /* +19 trans */
-    VICX_P0_DATA = VICX_DMA_NONE;                                      /* +20 next */
-
-    VICX_DMA_CMD = 0;
-    vicx_dma_wait();
-
-    /* Point VICX_DMALIST ($2085C) at cur_list_vram and wait synchronously until done. */
     vicx_p0_set(VICX_DMALIST, VICX_STEP_1);
     VICX_P0_DATA = (uint8_t)(cur_list_vram & 0xFFu);
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 8) & 0xFFu);
     VICX_P0_DATA = (uint8_t)((cur_list_vram >> 16) & 0xFFu);
     VICX_DMA_CMD = VICX_DMA_LIST;
-    vicx_dma_wait();
+    if (cur_double_buf == 1u)
+        cur_list_vram ^= (VRAM_DMALIST ^ VRAM_DMALIST1);
+    else
+        vicx_dma_wait();
     VICX_IRQ_EN = 0x04u;
 
     frame_blit_total += dma_count;

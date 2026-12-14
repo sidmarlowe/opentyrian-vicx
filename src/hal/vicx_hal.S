@@ -41,12 +41,12 @@ c64u_turbo_enable:
     rts
 
 /* void vicx_dma_wait(void)
- * Require 128 consecutive non-busy $D05A reads (~24 us at 48 MHz, ~128 us at 1 MHz)
+ * Require 64 consecutive non-busy $D05A reads (~12 us at 48 MHz, ~64 us at 1 MHz)
  * so a turbo CPU never slips through an inter-descriptor or SDRAM refresh gap. */
 .global vicx_dma_wait
 vicx_dma_wait:
 1:
-    ldx #128
+    ldx #64
 2:
     lda 0xD05A
     bmi 1b
