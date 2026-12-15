@@ -32,6 +32,7 @@ static void halt_msg(const char *msg)
 {
     sid_stop_song();
     VICX_CTRL = 0;
+    VIC_CTRL1 = 0x1Bu; /* re-enable VIC-II screen so diagnostic text is visible */
     c64_cls(0, 1);
     c64_print(2, 10, msg);
     for (;;)
@@ -98,6 +99,7 @@ int main(void)
     must_ovl(OVL_ID_LOADER);
     (void)ovl_loader_load_level(0xFFu, 0u, false); /* Initialize g_save via UCI / XRAM */
     c64_cls(0, 1); /* clear boot banner so VIC-II text never peeks through color 0 */
+    VIC_CTRL1 = 0x0Bu; /* blank VIC-II (DEN=0) to eliminate all 25 badlines/frame under VIC-X */
     sid_init();
 
 #if defined(TYR_BOOT_SHOP)

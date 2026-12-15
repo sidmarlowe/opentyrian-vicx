@@ -29,6 +29,7 @@ sid_page1:       .space 256
 .global sid_wait
 .global sid_need_refill
 .global sid_sfx_req
+.global sid_sfx_pend
 .global sid_sfx_prio
 .global sid_sfx_timer
 .global sid_v2_preempt
@@ -46,6 +47,7 @@ sid_wait:        .byte 0
 sid_need_refill: .byte 0
 
 sid_sfx_req:     .byte 0
+sid_sfx_pend:    .byte 0
 sid_sfx_prio:    .byte 0
 sid_sfx_timer:   .byte 0
 sid_sfx_fhi:     .byte 0
@@ -176,12 +178,14 @@ sid_irq_tick:
     sta sid_wait
     sty sid_pos
 
-    /* --- 29-Patch Synthesized SFX Engine --- */
+    /* --- 29-Patch Synthesized SFX Engine (with 1-tick ADSR hard-restart) --- */
 .Ldo_sfx:
     ldy sid_sfx_req
-    beq .Lsfx_tick
+    beq .Lsfx_check_pend
+    sty sid_sfx_pend
     lda #0
     sta sid_sfx_req
+    sta sid_sfx_timer
 
     /* Claim SFX voice preemption flag */
     lda #0x80
@@ -196,10 +200,21 @@ sid_irq_tick:
     lda #0
     sta sid_v2_preempt
 2:
-    /* Gate off first to reset ADSR cleanly */
+    /* 1-tick SID hard-restart: zero AD/SR and gate off so envelope resets cleanly to 0 */
     lda #0
+    ldx #5
+    jsr sfx_write_reg
+    ldx #6
+    jsr sfx_write_reg
     ldx #4
     jsr sfx_write_reg
+    jmp .Ldone
+
+.Lsfx_check_pend:
+    ldy sid_sfx_pend
+    beq .Lsfx_tick
+    lda #0
+    sta sid_sfx_pend
 
     lda sfx_dur_tab,y
     sta sid_sfx_timer

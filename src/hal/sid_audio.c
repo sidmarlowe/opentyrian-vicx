@@ -29,6 +29,7 @@ extern volatile uint8_t sid_pos;
 extern volatile uint8_t sid_wait;
 extern volatile uint8_t sid_need_refill;
 extern volatile uint8_t sid_sfx_req;
+extern volatile uint8_t sid_sfx_pend;
 extern volatile uint8_t sid_sfx_prio;
 extern volatile uint8_t sid_sfx_timer;
 extern volatile uint8_t sid_v2_preempt;
@@ -103,6 +104,7 @@ void sid_init(void)
     sid_music_on    = 0u;
     sid_need_refill = 0u;
     sid_sfx_req     = 0u;
+    sid_sfx_pend    = 0u;
     sid_sfx_timer   = 0u;
     sid_sfx_prio    = 0u;
     sid_v2_preempt  = 0u;
@@ -197,12 +199,13 @@ void sid_play_sfx(uint8_t sfx_id)
         return;
 
     uint8_t prio = sfx_prio_tab[sfx_id];
-    if (sid_sfx_timer != 0u && prio < sid_sfx_prio)
-        return;
-
     __asm__ volatile ("sei");
-    sid_sfx_prio = prio;
-    sid_sfx_req  = sfx_id;
+    if ((sid_sfx_timer == 0u && sid_sfx_pend == 0u && sid_sfx_req == 0u) ||
+        prio > sid_sfx_prio)
+    {
+        sid_sfx_prio = prio;
+        sid_sfx_req  = sfx_id;
+    }
     __asm__ volatile ("cli");
 }
 
