@@ -135,8 +135,9 @@ fail_close:
     return got == len;
 }
 
-/* Detect a genuine second SID mapped at $D420 (UltiSID2 / Dual-SID / VICE) without
- * false positives from $D400 mirroring or unmapped open bus. Runs silently in ~0.6 ms. */
+/* Detect a genuine second SID mapped at $D420 (UltiSID2 / 6581 / 8580 / VICE) via
+ * Voice 3 ENV3 ($D41C vs $D43C) attack/release transitions. Immune to 8580/UltiSID
+ * OSC3 waveform-latch behavior, $D400 mirroring, and unmapped static open bus. */
 __attribute__((noinline))
 SEC_OVL_LOADER static bool detect_dual_sid_d420(void)
 {
@@ -146,41 +147,29 @@ SEC_OVL_LOADER static bool detect_dual_sid_d420(void)
     s2[0x18u] = 0u;
     s1[0x18u] = 0u;
 
-    /* Freeze SID1 Voice 3 (TEST=1 -> OSC3=$00), run SID2 Voice 3 sawtooth at $FFFF */
-    s1[0x12u] = 0x08u;
-    s2[0x0Eu] = 0xFFu;
-    s2[0x0Fu] = 0xFFu;
-    s2[0x12u] = 0x21u;
+    /* Release both Voice 3 envelopes cleanly to $00 (AD=$00, SR=$00, gate=0) */
+    s1[0x13u] = 0x00u; s1[0x14u] = 0x00u; s1[0x12u] = 0x00u;
+    s2[0x13u] = 0x00u; s2[0x14u] = 0x00u; s2[0x12u] = 0x00u;
+    sys_wait_frame();
+    sys_wait_frame();
 
-    uint8_t last_r = VIC_RASTER;
-    while (VIC_RASTER == last_r)
-        ;
-    last_r = VIC_RASTER;
-    uint8_t prev1 = s1[0x1Bu];
-    uint8_t prev2 = s2[0x1Bu];
-    uint8_t chg1 = 0u, chg2 = 0u;
+    /* Gate ON only SID2 Voice 3: instant attack (2 ms) + max sustain ($FF) */
+    s2[0x13u] = 0x00u;
+    s2[0x14u] = 0xF0u;
+    s2[0x12u] = 0x11u;
+    sys_wait_frame();
+    sys_wait_frame();
+    uint8_t e1_on = s1[0x1Cu]; /* SID1 ENV3 ($D41C): stays $00 if independent */
+    uint8_t e2_on = s2[0x1Cu]; /* SID2 ENV3 ($D43C): rises to $FF on real SID2 */
 
-    for (uint8_t n = 0; n < 8u; ++n)
-    {
-        while (VIC_RASTER == last_r)
-            ;
-        last_r = VIC_RASTER;
-        uint8_t v1 = s1[0x1Bu];
-        uint8_t v2 = s2[0x1Bu];
-        if (v1 != prev1) { chg1++; prev1 = v1; }
-        if (v2 != prev2) { chg2++; prev2 = v2; }
-    }
+    /* Gate OFF SID2 Voice 3: instant release (6 ms) -> must drop back to $00 */
+    s2[0x14u] = 0x00u;
+    s2[0x12u] = 0x00u;
+    sys_wait_frame();
+    sys_wait_frame();
+    uint8_t e2_off = s2[0x1Cu];
 
-    /* Verify SID2 TEST bit resets $D43B -> $00 (rules out floating open bus) */
-    s2[0x12u] = 0x08u;
-    while (VIC_RASTER == last_r)
-        ;
-    uint8_t hold2 = s2[0x1Bu];
-
-    s1[0x12u] = 0u;
-    s2[0x12u] = 0u;
-
-    return (chg1 == 0u && chg2 >= 4u && hold2 == 0u);
+    return (e1_on < 0x10u && e2_on >= 0xE0u && e2_off < 0x10u);
 }
 
 SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player)
