@@ -135,6 +135,54 @@ fail_close:
     return got == len;
 }
 
+/* Detect a genuine second SID mapped at $D420 (UltiSID2 / Dual-SID / VICE) without
+ * false positives from $D400 mirroring or unmapped open bus. Runs silently in ~0.6 ms. */
+__attribute__((noinline))
+SEC_OVL_LOADER static bool detect_dual_sid_d420(void)
+{
+    volatile uint8_t *s1 = (volatile uint8_t *)0xD400u;
+    volatile uint8_t *s2 = (volatile uint8_t *)0xD420u;
+
+    s2[0x18u] = 0u;
+    s1[0x18u] = 0u;
+
+    /* Freeze SID1 Voice 3 (TEST=1 -> OSC3=$00), run SID2 Voice 3 sawtooth at $FFFF */
+    s1[0x12u] = 0x08u;
+    s2[0x0Eu] = 0xFFu;
+    s2[0x0Fu] = 0xFFu;
+    s2[0x12u] = 0x21u;
+
+    uint8_t last_r = VIC_RASTER;
+    while (VIC_RASTER == last_r)
+        ;
+    last_r = VIC_RASTER;
+    uint8_t prev1 = s1[0x1Bu];
+    uint8_t prev2 = s2[0x1Bu];
+    uint8_t chg1 = 0u, chg2 = 0u;
+
+    for (uint8_t n = 0; n < 8u; ++n)
+    {
+        while (VIC_RASTER == last_r)
+            ;
+        last_r = VIC_RASTER;
+        uint8_t v1 = s1[0x1Bu];
+        uint8_t v2 = s2[0x1Bu];
+        if (v1 != prev1) { chg1++; prev1 = v1; }
+        if (v2 != prev2) { chg2++; prev2 = v2; }
+    }
+
+    /* Verify SID2 TEST bit resets $D43B -> $00 (rules out floating open bus) */
+    s2[0x12u] = 0x08u;
+    while (VIC_RASTER == last_r)
+        ;
+    uint8_t hold2 = s2[0x1Bu];
+
+    s1[0x12u] = 0u;
+    s2[0x12u] = 0u;
+
+    return (chg1 == 0u && chg2 >= 4u && hold2 == 0u);
+}
+
 SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player)
 {
     /* Special mode: episode == 0xFF initializes persistent save/options at boot */
@@ -151,7 +199,7 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
         g_save.magic          = TYR_SAVE_MAGIC;
         g_save.music_on       = 1u;
         g_save.sfx_on         = 1u;
-        g_save.dual_sid       = 0u;
+        g_save.dual_sid       = detect_dual_sid_d420() ? 1u : 0u;
         g_save.detail_level   = 2u;
         g_save.show_fps       = 1u;
         g_save.high_scores[0] = 50000UL;
