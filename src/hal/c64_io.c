@@ -183,12 +183,12 @@ bool uci_present(void)
     return UCI_CMD == UCI_ID;
 }
 
-static bool uci_exec(uint8_t patience)
+static bool uci_exec(void)
 {
     UCI_CTRL = 0x01; /* push command */
 
     /* Wait until command completes (busy bit 0 clear & not state $10 processing) */
-    uint8_t p = patience;
+    uint8_t p = 255u;
     uint16_t spins = 0;
     for (;;)
     {
@@ -241,18 +241,35 @@ void uci_close(void)
 {
     UCI_CMD = 0x01;
     UCI_CMD = 0x03; /* CLOSE_FILE */
-    (void)uci_exec(64u);
+    (void)uci_exec();
 }
 
 __attribute__((noinline))
 static bool uci_open_mode(uint8_t mode, const char *filename)
 {
-    UCI_CMD = 0x01; /* DOS1 target */
-    UCI_CMD = 0x02; /* OPEN_FILE */
-    UCI_CMD = mode;
-    while (*filename)
-        UCI_CMD = (uint8_t)(*filename++);
-    return uci_exec(64u);
+    for (uint8_t attempt = 0u; attempt < 3u; ++attempt)
+    {
+        if (attempt != 0u)
+        {
+            UCI_CMD = 0x01;
+            UCI_CMD = (attempt == 1u) ? 0x17u : 0x11u; /* COPY_HOME_PATH, then CHANGE_DIR "/SD" */
+            if (attempt == 2u)
+            {
+                UCI_CMD = '/';
+                UCI_CMD = 'S';
+                UCI_CMD = 'D';
+            }
+            (void)uci_exec();
+        }
+        UCI_CMD = 0x01; /* DOS1 target */
+        UCI_CMD = 0x02; /* OPEN_FILE */
+        UCI_CMD = mode;
+        for (const char *p = filename; *p; ++p)
+            UCI_CMD = (uint8_t)*p;
+        if (uci_exec())
+            return true;
+    }
+    return false;
 }
 
 bool uci_open_read(const char *filename)
@@ -268,14 +285,7 @@ bool uci_load_reu(const char *filename, const char *expected_sig16)
     UCI_CTRL = 0x0C; /* abort pending + clear error */
 
     if (!uci_open_read(filename))
-    {
-        /* Fallback: switch to Ultimate home path and retry */
-        UCI_CMD = 0x01;
-        UCI_CMD = 0x17; /* COPY_HOME_PATH */
-        (void)uci_exec(64u);
-        if (!uci_open_read(filename))
-            return false;
-    }
+        return false;
 
     /* DOS1 LOAD_REU: dest = 0, length = 16 MB ($01000000) */
     UCI_CMD = 0x01;
@@ -283,7 +293,7 @@ bool uci_load_reu(const char *filename, const char *expected_sig16)
     for (uint8_t z = 0; z < 7u; ++z)
         UCI_CMD = 0x00;
     UCI_CMD = 0x01;
-    bool ok = uci_exec(255u);
+    bool ok = uci_exec();
 
     uci_close();
 
@@ -313,7 +323,7 @@ bool uci_save_file(const char *filename, const void *data, uint16_t len)
         UCI_CMD = 0x00;
         for (uint16_t i = 0; i < chunk; ++i)
             UCI_CMD = p[i];
-        ok = uci_exec(64u);
+        ok = uci_exec();
         p += chunk;
         rem -= chunk;
     }

@@ -135,43 +135,6 @@ fail_close:
     return got == len;
 }
 
-/* Detect a genuine second SID mapped at $D420 (UltiSID2 / 6581 / 8580 / VICE) via
- * Voice 3 ENV3 ($D41C vs $D43C) attack/release transitions. Immune to 8580/UltiSID
- * OSC3 waveform-latch behavior, $D400 mirroring, and unmapped static open bus. */
-__attribute__((noinline))
-SEC_OVL_LOADER static bool detect_dual_sid_d420(void)
-{
-    volatile uint8_t *s1 = (volatile uint8_t *)0xD400u;
-    volatile uint8_t *s2 = (volatile uint8_t *)0xD420u;
-
-    s2[0x18u] = 0u;
-    s1[0x18u] = 0u;
-
-    /* Release both Voice 3 envelopes cleanly to $00 (AD=$00, SR=$00, gate=0) */
-    s1[0x13u] = 0x00u; s1[0x14u] = 0x00u; s1[0x12u] = 0x00u;
-    s2[0x13u] = 0x00u; s2[0x14u] = 0x00u; s2[0x12u] = 0x00u;
-    sys_wait_frame();
-    sys_wait_frame();
-
-    /* Gate ON only SID2 Voice 3: instant attack (2 ms) + max sustain ($FF) */
-    s2[0x13u] = 0x00u;
-    s2[0x14u] = 0xF0u;
-    s2[0x12u] = 0x11u;
-    sys_wait_frame();
-    sys_wait_frame();
-    uint8_t e1_on = s1[0x1Cu]; /* SID1 ENV3 ($D41C): stays $00 if independent */
-    uint8_t e2_on = s2[0x1Cu]; /* SID2 ENV3 ($D43C): rises to $FF on real SID2 */
-
-    /* Gate OFF SID2 Voice 3: instant release (6 ms) -> must drop back to $00 */
-    s2[0x14u] = 0x00u;
-    s2[0x12u] = 0x00u;
-    sys_wait_frame();
-    sys_wait_frame();
-    uint8_t e2_off = s2[0x1Cu];
-
-    return (e1_on < 0x10u && e2_on >= 0xE0u && e2_off < 0x10u);
-}
-
 SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num, bool reset_player)
 {
     /* Special mode: episode == 0xFF initializes persistent save/options at boot */
@@ -188,7 +151,7 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
         g_save.magic          = TYR_SAVE_MAGIC;
         g_save.music_on       = 1u;
         g_save.sfx_on         = 1u;
-        g_save.dual_sid       = detect_dual_sid_d420() ? 1u : 0u;
+        g_save.dual_sid       = 1u;
         g_save.detail_level   = 2u;
         g_save.show_fps       = 1u;
         g_save.high_scores[0] = 50000UL;
