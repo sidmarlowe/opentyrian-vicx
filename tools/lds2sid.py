@@ -774,9 +774,9 @@ def classify_opl_channel(player: LdsPlayer, ch: int):
 
 
 def detect_echo_channels(ch_events: dict[int, list[tuple[int, int, int]]]) -> set[int]:
-    """Identify OPL2 delay/echo channels (same melody shifted 3..24 frames later
-    at equal/lower volume) so they are routed to Dual-SID voices 3-5 instead of
-    cluttering Single-SID voices 0-2."""
+    """Identify OPL2 delay/echo channels (shifted 3..24 frames) and unison-doubled
+    channels (shifted 0..2 frames) at equal/lower volume so they are excluded from
+    SID allocation instead of doubling melodies at full volume on SID2."""
     echoes: set[int] = set()
     for b in range(9):
         eb = ch_events[b]
@@ -790,7 +790,7 @@ def detect_echo_channels(ch_events: dict[int, list[tuple[int, int, int]]]) -> se
             if len(ea) < 5:
                 continue
             avg_la = sum(x[2] for x in ea) / len(ea)
-            # Echo channel must not be significantly louder than dry source
+            # Echo/duplicate channel must not be significantly louder than dry source
             if avg_lb > avg_la + 2.0:
                 continue
             if abs(avg_lb - avg_la) <= 1.0 and b < a:
@@ -801,9 +801,9 @@ def detect_echo_channels(ch_events: dict[int, list[tuple[int, int, int]]]) -> se
             for fr, midi, _ in ea:
                 a_map.setdefault(fr, []).append(midi)
 
-            # Sample candidate delays from first few notes of b vs a
+            # Sample candidate delays (0..2 unison/chorus doubles, 3..24 echoes)
             best_ratio = 0.0
-            for delay in range(3, 25):
+            for delay in range(0, 25):
                 hits = 0
                 for fr, midi, _ in eb[:60]:
                     t = fr - delay
@@ -972,9 +972,8 @@ def convert_song(blob: bytes) -> tuple[bytes, int, int]:
         assigned_chs = set(ch for ch in voice_ch if ch >= 0)
         candidates = []
         for ch, info in ch_info.items():
-            if ch in assigned_chs or not info["key_on"]:
+            if ch in assigned_chs or ch in echo_chs or not info["key_on"]:
                 continue
-            is_echo = ch in echo_chs
             score = info["loud"] * 2
             if info["role"] == "lead":
                 score += 50
@@ -984,23 +983,19 @@ def convert_song(blob: bytes) -> tuple[bytes, int, int]:
                 score += 36
             elif info["role"] == "pad":
                 score += 20
-            if is_echo:
-                score -= 90
-            candidates.append((score, is_echo, ch, info))
+            candidates.append((score, ch, info))
         candidates.sort(reverse=True)
 
-        # Voice role preferences:
+        # Voice role preferences (echo/unison duplicates excluded above):
         #   v0 = Lead melody (SID1, unfiltered bright pulse/saw)
         #   v1 = Bass / Pad  (SID1, routed through warm LP filter!)
-        #   v2 = Percussion + Harmony (SID1, also SFX voice)
-        #   v3..v5 = Echoes, extra harmony, extra drums (SID2 Dual-SID!)
-        for score, is_echo, ch, info in candidates:
-            if is_echo:
-                pref = (3, 4, 5)
-            elif info["role"] in ("bass", "pad"):
+        #   v2 = Percussion + Harmony (SID1, also Single-SID SFX voice)
+        #   v3..v5 = Genuine extra harmony, chords, extra drums (SID2 Dual-SID; v5 preferred last for SFX!)
+        for score, ch, info in candidates:
+            if info["role"] in ("bass", "pad"):
                 pref = (1, 2, 3, 4, 5, 0)
             elif info["role"] == "perc":
-                pref = (2, 5, 4, 3)
+                pref = (2, 4, 3, 5)
             else:
                 pref = (0, 2, 3, 4, 5, 1)
 
