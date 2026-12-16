@@ -613,9 +613,7 @@ SEC_OVL_PLAY static int8_t spawn_event_enemy_ofs(uint8_t type_ofs, uint8_t range
 
             if (cur_ev.eventdat2 != -99)
             {
-                int16_t ox = (range_start == 50u)
-                    ? (int16_t)((int16_t)g_state.lvl.map_x3 * 24 + 42)
-                    : (int16_t)((int16_t)(g_state.lvl.map_x - 1u) * 24 + ((range_start != 0u) ? 12 : 0));
+                int16_t ox = (int16_t)((int16_t)(g_state.lvl.map_x - 1u) * 24 + ((range_start != 0u) ? 12 : 0));
                 tmp_e.ex = (int16_t)(cur_ev.eventdat2 - ox);
                 tmp_e.ey = -28;
             }
@@ -1645,8 +1643,7 @@ SEC_OVL_PLAY static void step_enemy_accel(tyr_enemy_t *e)
 __attribute__((noinline))
 SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start)
 {
-    uint8_t layer_x_ofs = (range_start == 0u) ? map_x2_ofs
-                        : ((range_start == 50u) ? map_x3_ofs : map_x1_ofs);
+    uint8_t layer_x_ofs = (range_start == 0u) ? map_x2_ofs : map_x1_ofs;
     int8_t  bg_dy       = (range_start == 0u) ? 0
                         : ((range_start == 50u) ? (int8_t)fx.cur_m3_step : (int8_t)fx.cur_m1_step);
     uint8_t range_end = (uint8_t)(range_start + 25u);
