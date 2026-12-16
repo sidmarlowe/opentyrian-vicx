@@ -85,9 +85,9 @@ SEC_OVL_EXTRAS static void draw_visualizer_bars(void)
         {
             uint8_t col;
             if (v < 3u)
-                col = (uint8_t)(0xF0u + 13u); /* bright red/gold on pal 8 */
+                col = 0xFDu; /* bright yellow/gold on pal 8 */
             else
-                col = g_save.dual_sid ? (uint8_t)(0xE0u + 12u) : 0x05u;
+                col = g_save.dual_sid ? 0xBFu : 0x1Au; /* bright green when Dual-SID on, muted gray when off */
             blit_fill_clip((int16_t)(bx + 2), (int16_t)(173 - h), 24u, h, col);
         }
     }
