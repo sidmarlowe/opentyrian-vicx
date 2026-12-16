@@ -862,6 +862,47 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         cursor = end
         return addr
 
+    # 0. Prepare Data Cube face palettes & Shop backdrop (pic #1) so faces render
+    # in their authentic per-character palettes while keeping the Shop frame (224..255)
+    # and pre-baked fonts (0x01 shadow + 0xF1..0xFD gold/silver) 100% intact.
+    # Remap the 144 low-index pixels in pic #1 (64 -> 224 exact match, 114 -> 244)
+    # so pic #1 uses only indices {0} and 224..255.
+    p0_mut = bytearray(pics[0])
+    for i, b in enumerate(p0_mut):
+        if b == 64:
+            p0_mut[i] = 224
+        elif b == 114:
+            p0_mut[i] = 244
+    pics[0] = bytes(p0_mut)
+
+    # Authentic face_id (1..12) -> palette.dat index (all 12 disjoint from pic/level pals)
+    face_pals = (1, 2, 3, 4, 6, 9, 11, 12, 16, 13, 14, 15)
+    pal0 = pals[0]
+    for fi, pi in enumerate(face_pals):
+        raw_fp = pals[pi]
+        # Find nearest index in 2..207 to original color 1 for remapping face pixel 1
+        r1, g1, b1 = raw_fp[4], raw_fp[5], raw_fp[6]
+        best_idx = 2
+        best_d = 1 << 30
+        for ci in range(2, 208):
+            dr = raw_fp[ci * 4 + 0] - r1
+            dg = raw_fp[ci * 4 + 1] - g1
+            db = raw_fp[ci * 4 + 2] - b1
+            d = dr * dr + dg * dg + db * db
+            if d < best_d:
+                best_d = d
+                best_idx = ci
+        if fi < len(tables[4]) and tables[4][fi] is not None:
+            fw, fh, fpix = tables[4][fi]
+            if 1 in fpix:
+                fpix = bytes(best_idx if b == 1 else b for b in fpix)
+                tables[4][fi] = (fw, fh, fpix)
+        # Keep portrait colors 2..207 bit-exact; overlay Shop/font colors 0..1 & 208..255
+        merged = bytearray(raw_fp)
+        merged[0:8] = pal0[0:8]
+        merged[208 * 4:256 * 4] = pal0[208 * 4:256 * 4]
+        pals[pi] = bytes(merged)
+
     # 1. Palettes (23 x 1024 B = 23,552 B)
     pal_base = cursor
     for p in pals:

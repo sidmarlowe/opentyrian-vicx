@@ -1440,7 +1440,7 @@ SEC_OVL_PLAY static void handle_enemy_hit(uint8_t i, tyr_enemy_t *e,
         int16_t  drop_ey = ej->ey;
         int8_t   drop_mo = ej->mapoffset;
 
-        if (ej->evalue > 0 && ej->evalue < 30000)
+        if (ej->evalue > 0 && ej->evalue < 10000)
             add_cash_score((uint16_t)ej->evalue);
         if ((ej->flags & ENF_SPECIAL) != 0u && ej->flagnum >= 1u && ej->flagnum <= 10u)
             g_state.global_flags[ej->flagnum - 1u] = (ej->flags & ENF_SETTO) ? 1u : 0u;

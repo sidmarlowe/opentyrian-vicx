@@ -382,7 +382,9 @@ SEC_OVL_MENU static void setup_new_game(uint8_t mode, uint8_t ep, uint8_t diff)
     g_player[0].front_power = (mode == GMODE_SUPER_ARC) ? 4u : 1u;
     g_player[0].rear_port   = (mode == GMODE_SUPER_ARC) ? 11u : 0u;
     g_player[0].rear_power  = 1u;
-    g_player[0].cash        = (mode == GMODE_STORY) ? (10000UL + (uint32_t)ep * 5000UL) : 0UL;
+    static const uint16_t ep_start_cash[4] = { 10000u, 15000u, 20000u, 30000u };
+    uint8_t ep_i = (ep >= 1u && ep <= 4u) ? (uint8_t)(ep - 1u) : 0u;
+    g_player[0].cash        = (mode == GMODE_STORY) ? (uint32_t)ep_start_cash[ep_i] : 0UL;
     g_player[0].score       = 0UL;
     g_player[0].is_alive    = 1u;
     g_player[0].lives       = (mode == GMODE_STORY) ? 1u : 3u;

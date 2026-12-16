@@ -152,7 +152,7 @@ SEC_OVL_SHOP static void run_mission_debrief(void)
             pct++;
         }
     }
-    uint32_t bonus = ((uint32_t)pct << 5) + ((uint32_t)pct << 4) + ((uint32_t)pct << 1);
+    uint32_t bonus = ((uint32_t)pct << 3) + ((uint32_t)pct << 1);
     g_player[0].cash  += bonus;
     g_player[0].score += bonus;
 
@@ -229,6 +229,10 @@ SEC_OVL_SHOP static void run_mission_debrief(void)
 
 SEC_OVL_SHOP static void run_datacubes(void)
 {
+    static const uint8_t face_pal[12] = {
+        1u, 2u, 3u, 4u, 6u, 9u, 11u, 12u, 16u, 13u, 14u, 15u
+    };
+
     if (cur_mission.cube_count == 0u)
         return;
 
@@ -242,9 +246,12 @@ SEC_OVL_SHOP static void run_datacubes(void)
             dirty = false;
             shop_get_cube(g_state.episode, cur_mission.cubes[idx], &cur_cube);
             vicx_menu_copy_backdrop_to_screen();
+            uint8_t fp = (cur_cube.face_id >= 1u && cur_cube.face_id <= 12u)
+                       ? face_pal[cur_cube.face_id - 1u] : 0u;
+            vicx_load_palette_xram(TYR_PAL_BASE_XRAM + ((uint16_t)fp << 10));
             blit_begin_frame();
 
-            if (cur_cube.face_id > 0u)
+            if (cur_cube.face_id >= 1u && cur_cube.face_id <= 12u)
                 blit_spr1(34, 42, TYR_SPR1_FACES, (uint8_t)(cur_cube.face_id - 1u));
             tyr_draw_text_center(72, 24, TYR_FONT_TINY, TYR_STYLE_GOLD, true, "DATA CUBE");
             char pg[8] = { (char)('1' + idx), '/', (char)('0' + cur_mission.cube_count), '\0' };
@@ -297,6 +304,9 @@ SEC_OVL_SHOP static void run_datacubes(void)
             break;
         }
     }
+
+    vicx_menu_copy_backdrop_to_screen();
+    vicx_load_palette_xram(TYR_PAL_BASE_XRAM);
 }
 
 SEC_OVL_SHOP static void draw_save_slot_row(uint8_t i, uint8_t st, bool shadow)
@@ -399,6 +409,30 @@ SEC_OVL_SHOP static void draw_cat_row(uint8_t cat, uint8_t row, uint8_t id, uint
     tyr_draw_u32(274, y, TYR_FONT_TINY, st, cost);
 }
 
+/* Authentic Tyrian weapon upgrade progression (tri[p] = p*(p+1)/2):
+ * Upgrade Lv p (1..10) -> p+1 costs base * tri[p]; total value at Lv p is base * cum[p]. */
+SEC_OVL_SHOP static uint32_t wpn_upgrade_cost(uint8_t port_id, uint8_t cur_pwr)
+{
+    static const uint8_t tri[11] = { 0u, 1u, 3u, 6u, 10u, 15u, 21u, 28u, 36u, 45u, 55u };
+    if (port_id == 0u || cur_pwr < 1u || cur_pwr > 10u)
+        return 0UL;
+    tyr_weapon_port_t wp;
+    tyr_get_weapon_port(port_id, &wp);
+    return (uint32_t)wp.cost * (uint32_t)tri[cur_pwr];
+}
+
+SEC_OVL_SHOP static uint32_t wpn_total_value(uint8_t port_id, uint8_t cur_pwr)
+{
+    static const uint8_t cum[12] = { 0u, 1u, 2u, 5u, 11u, 21u, 36u, 57u, 85u, 121u, 166u, 221u };
+    if (port_id == 0u)
+        return 0UL;
+    if (cur_pwr < 1u) cur_pwr = 1u;
+    if (cur_pwr > 11u) cur_pwr = 11u;
+    tyr_weapon_port_t wp;
+    tyr_get_weapon_port(port_id, &wp);
+    return (uint32_t)wp.cost * (uint32_t)cum[cur_pwr];
+}
+
 SEC_OVL_SHOP static void run_upgrade_category(uint8_t cat)
 {
     tyr_player_t *p = &g_player[0];
@@ -493,8 +527,10 @@ SEC_OVL_SHOP static void run_upgrade_category(uint8_t cat)
                 continue;
 
             char tmp[18];
-            uint16_t cost   = get_cat_item_info(cat, id, tmp);
-            uint16_t refund = get_cat_item_info(cat, cur_id, tmp);
+            uint32_t cost   = get_cat_item_info(cat, id, tmp);
+            uint32_t refund = (cat == 1u) ? wpn_total_value(cur_id, p->front_power)
+                            : (cat == 2u) ? wpn_total_value(cur_id, p->rear_power)
+                                          : (uint32_t)get_cat_item_info(cat, cur_id, tmp);
             if (p->cash + refund >= cost)
             {
                 p->cash = p->cash + refund - cost;
@@ -535,15 +571,19 @@ SEC_OVL_SHOP static void draw_upgrade_row(uint8_t i, uint8_t st, bool shadow)
     tyr_draw_text(166, y, TYR_FONT_TINY, st, shadow, cats[i]);
 
     const tyr_player_t *p = &g_player[0];
-    if (i == 5u)
+    if (i == 5u || i == 6u)
     {
-        tyr_draw_text(252, y, TYR_FONT_TINY, st, shadow, "Lv");
-        tyr_draw_u32(268, y, TYR_FONT_TINY, st, p->front_power);
-    }
-    else if (i == 6u)
-    {
-        tyr_draw_text(252, y, TYR_FONT_TINY, st, shadow, "Lv");
-        tyr_draw_u32(268, y, TYR_FONT_TINY, st, p->rear_port ? p->rear_power : 0u);
+        uint8_t port = (i == 5u) ? p->front_port  : p->rear_port;
+        uint8_t pwr  = (i == 5u) ? p->front_power : (port ? p->rear_power : 0u);
+        tyr_draw_text(244, y, TYR_FONT_TINY, st, shadow, "L");
+        tyr_draw_u32(250, y, TYR_FONT_TINY, st, pwr);
+        if (port > 0u)
+        {
+            if (pwr < 11u)
+                tyr_draw_u32(274, y, TYR_FONT_TINY, st, wpn_upgrade_cost(port, pwr));
+            else
+                tyr_draw_text(274, y, TYR_FONT_TINY, st, shadow, "MAX");
+        }
     }
 }
 
@@ -591,7 +631,7 @@ SEC_OVL_SHOP static void run_upgrade_menu(void)
             else if (sel == 4u) { sid_play_sfx(SFX_CLICK); run_upgrade_category(6u);  full_draw = true; }
             else if (sel == 5u)
             {
-                uint16_t pcost = (uint16_t)(p->front_power * 1500u);
+                uint32_t pcost = wpn_upgrade_cost(p->front_port, p->front_power);
                 if (p->front_port > 0u && p->front_power < 11u && p->cash >= pcost)
                 {
                     p->cash -= pcost;
@@ -603,7 +643,7 @@ SEC_OVL_SHOP static void run_upgrade_menu(void)
             }
             else if (sel == 6u)
             {
-                uint16_t pcost = (uint16_t)(p->rear_power * 1500u);
+                uint32_t pcost = wpn_upgrade_cost(p->rear_port, p->rear_power);
                 if (p->rear_port > 0u && p->rear_power < 11u && p->cash >= pcost)
                 {
                     p->cash -= pcost;
