@@ -534,6 +534,53 @@ def build_hud_tile8(pic03: bytes):
     return bytes(tile_map), bytes(tiles)
 
 
+def build_sk_hud_tiles(pic03: bytes, opt_sprites: list, options_blob: bytes):
+    """Pre-bake 31 sidekick IDs (0..30) x 1,024 B (Left box rows 8..9 + Right box rows 10..11,
+    cols 35..38) for single-loop DMA HUD updates:
+      [0..255]   Left  row 8  (tiles 59..62, VRAM_HUD_TILES + 3776)
+      [256..511] Left  row 9  (tiles 66..69, VRAM_HUD_TILES + 4224)
+      [512..767] Right row 10 (tiles 73..76, VRAM_HUD_TILES + 4672)
+      [768..1023]Right row 11 (tiles 80..83, VRAM_HUD_TILES + 5120)
+    Includes the bright green 1-px ammo indicator bar for ammo-limited sidekicks (ammo > 0).
+    """
+    out = bytearray()
+    for opt_id in range(31):
+        rec = options_blob[opt_id * 86:(opt_id + 1) * 86]
+        ammo, icongr = rec[83], rec[85]
+        sid = (icongr - 1) if icongr > 0 else None
+        for row0, y_icon, y_bar in ((8, 65, 78), (10, 82, 95)):
+            py0 = row0 * 8
+            canvas = bytearray(32 * 16)
+            for y in range(16):
+                src = (py0 + y) * 320 + 280
+                for x in range(32):
+                    b = pic03[src + x]
+                    canvas[y * 32 + x] = 0x01 if b == 0 else b
+            if sid is not None and sid < len(opt_sprites) and opt_sprites[sid] is not None:
+                w, h, pix = opt_sprites[sid]
+                ox = 4 + max(0, (28 - w) // 2)
+                oy = (y_icon - py0) + max(0, (13 - h) // 2)
+                for sy in range(h):
+                    dy = oy + sy
+                    if 0 <= dy < 16:
+                        for sx in range(w):
+                            dx = ox + sx
+                            if 0 <= dx < 32:
+                                b = pix[sy * w + sx]
+                                if b != 0:
+                                    canvas[dy * 32 + dx] = b
+                if ammo > 0:
+                    by = y_bar - py0
+                    for x in range(4, 32):
+                        canvas[by * 32 + x] = 203
+            for tr in range(2):
+                for tc in range(4):
+                    for ty in range(8):
+                        off = (tr * 8 + ty) * 32 + tc * 8
+                        out.extend(canvas[off:off + 8])
+    return bytes(out)
+
+
 def decode_sprite1(w: int, h: int, rle: bytes) -> bytes:
     """Decode Tyrian Sprite (RLE with 255=skip N, 254=newline, 253=skip 1) -> flat w*h 8-bit."""
     out = bytearray(w * h)
@@ -1065,6 +1112,29 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
     db_ep13 = parse_item_database(hdt_raw, hdt_item_pos)
     db_ep4  = parse_item_database(ep4_raw, ep4_pos)
 
+    # Pre-baked Sidekick HUD icon tiles (31 opt_ids x 1,024 B = 31,744 B, 256-B aligned)
+    sk_hud_xram = alloc(build_sk_hud_tiles(pics[2], tables[5], db_ep13["options"]))
+    cursor = align256(cursor)
+
+    # In-level Radio / Warning banner strings (12 x 32 B = 384 B, keeps .ovl_play lean)
+    radio_msgs = (
+        b"ENEMY BEHIND",
+        b"LARGE MASS AHEAD",
+        b"ENEMY AIRCRAFT",
+        b"PLATFORMS CLEARED",
+        b"PLATFORMS AHEAD",
+        b"WARNING SPIKES",
+        b"AFTERBURNERS ON",
+        b"DANGER!",
+        b"BONUS LEVEL",
+        b"JOY: REGULAR",
+        b"JOY: ALL WEAPONS",
+        b"SPECIAL WEAPON!",
+    )
+    radio_blob = b"".join(m + bytes(32 - len(m)) for m in radio_msgs)
+    radio_xram = alloc(radio_blob)
+    cursor = align256(cursor)
+
     db_addrs = []
     for db in (db_ep13, db_ep4):
         d_map = {}
@@ -1199,6 +1269,8 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
         f"#define TYR_HUD_MAP_LEN       {len(hud_map)}u",
         f"#define TYR_HUD_TILES_XRAM    0x{hud_tiles_xram:06X}UL",
         f"#define TYR_HUD_TILES_LEN     {len(hud_tiles)}u",
+        f"#define TYR_SK_HUD_XRAM       0x{sk_hud_xram:06X}UL",
+        f"#define TYR_RADIO_XRAM        0x{radio_xram:06X}UL",
         "",
         f"#define TYR_BG_DIR_XRAM       0x{bg_dir_xram:06X}UL",
         f"#define TYR_SPR1_DIR_XRAM     0x{spr1_dir_xram:06X}UL",

@@ -400,6 +400,19 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
     vicx_dma_fill_vram(VRAM_PLAY_BUF1, PLAY_BUF_BYTES, 0);
     vicx_dma_copy_xram_to_vram(TYR_HUD_MAP_XRAM, VRAM_HUD_MAP, 4096u);
     vicx_dma_copy_xram_to_vram(TYR_HUD_TILES_XRAM, VRAM_HUD_TILES, 15488u);
+
+    /* Stamp equipped Left & Right Sidekick HUD icons into the two boxes under MODE */
+    for (uint8_t k = 0; k < 2u; ++k)
+    {
+        uint8_t oid = k ? g_player[0].opt_right : g_player[0].opt_left;
+        if (oid > 0u && oid <= 30u)
+        {
+            uint32_t src = TYR_SK_HUD_XRAM + ((uint32_t)oid << 10) + (k ? 512UL : 0UL);
+            uint32_t dst = VRAM_HUD_TILES + (k ? 4672UL : 3776UL);
+            vicx_dma_copy_xram_to_vram(src, dst, 256u);
+            vicx_dma_copy_xram_to_vram(src + 256UL, dst + 448UL, 256u);
+        }
+    }
     vicx_set_layer0_bitmap8(VRAM_PLAY_BUF0, PLAY_STRIDE);
 
     vicx_p0_set(VICX_LAYER1, VICX_STEP_1);

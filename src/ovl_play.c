@@ -40,7 +40,6 @@ static struct {
 #define STAR_COUNT 32u
 static uint8_t star_x[STAR_COUNT];
 static uint8_t star_y[STAR_COUNT];
-static uint8_t star_col[STAR_COUNT];
 
 /* Compact pure-8-bit SoA list of on-screen shootable enemies for O(P*active) shot collision */
 #define TYR_TGT_MAX 48u
@@ -63,6 +62,7 @@ static struct {
     uint8_t  spec_multipos;
     uint8_t  end_song_played;
     uint8_t  top_enemy_over;
+    uint8_t  sk_hud_dirty;
     uint8_t  sky_enemy_over_all;
     uint8_t  cur_m1_step;
     uint8_t  cur_m3_step;
@@ -72,7 +72,6 @@ static struct {
     uint16_t super_jump_loc;
     uint16_t level_timer_ticks;
     uint16_t level_timer_jump;
-    uint8_t  radio_id;
     uint8_t  radio_timer;
     uint8_t  random_explosions;
     uint8_t  smoothie_mask;
@@ -88,20 +87,7 @@ static int8_t filter_bright;
 static int8_t pal_last_hue;
 static int8_t pal_last_bright;
 
-static const char *const radio_msgs[12] = {
-    "ENEMY BEHIND",
-    "LARGE MASS AHEAD",
-    "ENEMY AIRCRAFT",
-    "PLATFORMS CLEARED",
-    "PLATFORMS AHEAD",
-    "WARNING SPIKES",
-    "AFTERBURNERS ON",
-    "DANGER!",
-    "BONUS LEVEL",
-    "JOY: REGULAR",
-    "JOY: ALL WEAPONS",
-    "SPECIAL WEAPON!"
-};
+static char radio_buf[20];
 
 /* Repeating chain explosions for large enemies & bosses */
 #define MAX_REP_EXPLOSIONS 8u
@@ -845,8 +831,8 @@ SEC_OVL_PLAY static void spawn_custom_enemy(void)
 __attribute__((noinline))
 SEC_OVL_PLAY static void show_radio(uint8_t id, uint8_t dur, uint8_t sfx)
 {
-    fx.radio_id    = id;
     fx.radio_timer = dur;
+    reu_read(radio_buf, TYR_RADIO_XRAM + ((uint16_t)(id - 1u) << 5), 20u);
     if (sfx != 0u)
         sid_play_sfx(sfx);
 }
@@ -1553,6 +1539,7 @@ SEC_OVL_PLAY static void equip_live_sidekick(uint8_t opt_id)
     g_state.sk.ani[0]    = g_state.sk.ani[1]    = ani;
     g_state.sk.wport[0]  = g_state.sk.wport[1]  = tmp_u.opt.wport;
     g_state.sk.wpnum[0]  = g_state.sk.wpnum[1]  = tmp_u.opt.wpnum;
+    fx.sk_hud_dirty = 1u;
 }
 
 __attribute__((noinline))
@@ -1946,13 +1933,14 @@ SEC_OVL_PLAY static void update_hud(void)
         hud_st.rpwr = rp;
         hud_draw_wpn_pips(38u, rp);
     }
-    if (p->rear_mode != hud_st.rmode)
+    uint8_t rm = p->rear_port ? (uint8_t)(p->rear_mode + 1u) : 0u;
+    if (rm != hud_st.rmode)
     {
-        hud_st.rmode = p->rear_mode;
+        hud_st.rmode = rm;
         #pragma clang loop unroll(disable)
         for (uint8_t m = 0; m < 2u; ++m)
-            hud_fill_rect(m ? 302u : 285u, 44u, 8u, 4u,
-                          (p->rear_mode == m) ? 236u : HUD_OPAQUE_BLACK);
+            hud_fill_rect(m ? 303u : 286u, 46u, 8u, 4u,
+                          (rm == (uint8_t)(m + 1u)) ? 236u : HUD_OPAQUE_BLACK);
     }
     if (p->score != hud_st.score)
     {
@@ -1970,6 +1958,38 @@ SEC_OVL_PLAY static void update_hud(void)
         hud_st.boss = g_state.boss_cur_hp;
         hud_draw_boss_bar(g_state.boss_cur_hp, g_state.boss_max_hp);
     }
+    if (fx.sk_hud_dirty)
+    {
+        fx.sk_hud_dirty = 0u;
+        uint8_t oid = p->opt_left;
+        if (oid <= 30u)
+        {
+            static const uint8_t d_tail[15] = {
+                (uint8_t)(VRAM_HUD_TILES + 3776u),
+                (uint8_t)((VRAM_HUD_TILES + 3776u) >> 8),
+                (uint8_t)((VRAM_HUD_TILES + 3776u) >> 16), 0u,
+                0u, 1u,          /* len = 256 */
+                4u, 0u,          /* height = 4 */
+                0u, 1u,          /* sstride = 256 */
+                0xC0u, 0x01u,    /* dstride = 448 */
+                0u, 0u,          /* fill = 0, trans = 0 */
+                VICX_DMA_NONE
+            };
+            uint16_t pg = (uint16_t)((TYR_SK_HUD_XRAM >> 8) + ((uint16_t)oid << 2));
+            vicx_p0_set(VICX_DMADESC, VICX_STEP_1);
+            VICX_P0_DATA = VICX_DMA_COPY;
+            VICX_P0_DATA = VICX_DMA_SRC_XRAM | VICX_DMA_DST_VRAM | VICX_DMA_2D;
+            VICX_P0_DATA = 0u;
+            VICX_P0_DATA = (uint8_t)pg;
+            VICX_P0_DATA = (uint8_t)(pg >> 8);
+            VICX_P0_DATA = 0u;
+            #pragma clang loop unroll(disable)
+            for (uint8_t i = 0; i < 15u; ++i)
+                VICX_P0_DATA = d_tail[i];
+            VICX_DMA_CMD = 0x01u;
+            vicx_dma_wait();
+        }
+    }
     if (g_save.show_fps)
         hud_update_fps();
 }
@@ -1981,9 +2001,8 @@ SEC_OVL_PLAY static void init_stars(void)
     uint8_t sx = 19u, sy = 7u;
     for (uint8_t i = 0; i < STAR_COUNT; ++i)
     {
-        star_x[i]   = sx;
-        star_y[i]   = (sy >= PLAY_H) ? (uint8_t)(sy - PLAY_H) : sy;
-        star_col[i] = (uint8_t)(11u + (i & 3u));
+        star_x[i] = sx;
+        star_y[i] = (sy >= PLAY_H) ? (uint8_t)(sy - PLAY_H) : sy;
         sx += 37u;
         sy += 23u;
     }
@@ -2002,7 +2021,7 @@ SEC_OVL_PLAY static void update_and_draw_stars(void)
             star_y[i] = 0u;
             star_x[i] = (uint8_t)(tyr_rand16() & 0xFFu);
         }
-        blit_fill_clip(star_x[i], star_y[i], 1u, 1u, star_col[i]);
+        blit_fill_clip(star_x[i], star_y[i], 1u, 1u, (uint8_t)(11u + (i & 3u)));
     }
 }
 
@@ -2116,6 +2135,7 @@ SEC_OVL_PLAY static void draw_player_ship(const tyr_player_t *pl)
         static const int8_t  sh_dy[9] = {  -3, -3, -3, -3,  11, 11,  25, 25, 25 };
         static const uint8_t sh_gr[9] = {   2,  5,  8, 27,  21, 24,  40, 43, 46 };
         uint16_t base = (uint16_t)(227u + ((6u - pl->shield_flash) >> 1));
+        #pragma clang loop unroll(disable)
         for (uint8_t a = 0; a < 9u; ++a)
         {
             uint32_t addr = asset_get_spr2_addr(&g_state.bank_explosions,
@@ -2190,6 +2210,7 @@ SEC_OVL_PLAY static void update_visual_fx(void)
         uint8_t col = (fx.smoothie_mask & 0x02u) ? 44u : 93u;
         uint8_t sx  = (uint8_t)(fx.fx_tick << 1);
         uint8_t sy  = (uint8_t)(fx.fx_tick << 2);
+        #pragma clang loop unroll(disable)
         for (uint8_t i = 0; i < 6u; ++i, sx += 43u, sy += 31u)
             blit_fill_clip(sx, (sy >= PLAY_H) ? (uint8_t)(sy - PLAY_H) : sy, 1u, 5u, col);
     }
@@ -2201,7 +2222,7 @@ SEC_OVL_PLAY static void update_visual_fx(void)
         blit_fill_clip(24, 4, 216u, 11u, HUD_OPAQUE_BLACK);
         tyr_draw_text_center(132, 6, TYR_FONT_TINY,
                              (fx.radio_timer & 4u) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER,
-                             true, radio_msgs[fx.radio_id - 1u]);
+                             true, radio_buf);
     }
 }
 
