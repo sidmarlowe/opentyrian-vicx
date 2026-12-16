@@ -1431,22 +1431,34 @@ SEC_OVL_PLAY static void handle_enemy_hit(uint8_t i, tyr_enemy_t *e,
         if ((ej->flags & ENF_SPECIAL) != 0u && ej->flagnum >= 1u && ej->flagnum <= 10u)
             g_state.global_flags[ej->flagnum - 1u] = (ej->flags & ENF_SETTO) ? 1u : 0u;
 
-        g_enemy_avail[j] = 1u;
         g_state.enemies_killed++;
 
         if (explode_enemy_part(ej, ej->explonum, 0))
             played_big = true;
 
-        /* Death-spawn drop (powerup / coin / sub-enemy) */
-        if (jdie > 0u)
+        /* Authentic dlevel == -1 ruin replacement (112 bunkers, turrets & arch claws):
+         * swap into non-shootable, non-firing destroyed scenery (edgr) instead of deleting! */
+        if (ej->edlevel == -1 && ej->edgr > 0u)
         {
-            g_enemy_avail[j] = make_enemy(jdie);
-            tmp_e.ex = drop_ex;
-            tmp_e.ey = drop_ey;
-            tmp_e.mapoffset = drop_mo;
-            tmp_e.exc = 0;
-            tmp_e.eyc = 1;
-            *ej = tmp_e;
+            g_enemy_avail[j] = 2u;
+            ej->flags       |= ENF_EDAMAGED;
+            ej->linknum      = 0u;
+            ej->freq[0] = ej->freq[1] = ej->freq[2] = 0u;
+        }
+        else
+        {
+            g_enemy_avail[j] = 1u;
+            /* Death-spawn drop (powerup / coin / sub-enemy) */
+            if (jdie > 0u)
+            {
+                g_enemy_avail[j] = make_enemy(jdie);
+                tmp_e.ex = drop_ex;
+                tmp_e.ey = drop_ey;
+                tmp_e.mapoffset = drop_mo;
+                tmp_e.exc = 0;
+                tmp_e.eyc = 1;
+                *ej = tmp_e;
+            }
         }
     }
     sid_play_sfx(played_big ? SFX_EXPLOSION_9 : SFX_EXPLOSION_4);
