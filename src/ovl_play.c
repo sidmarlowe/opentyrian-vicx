@@ -616,6 +616,8 @@ SEC_OVL_PLAY static int8_t spawn_event_enemy_ofs(uint8_t type_ofs, uint8_t range
                 int16_t ox = (int16_t)((int16_t)(g_state.lvl.map_x - 1u) * 24 + ((range_start != 0u) ? 12 : 0));
                 tmp_e.ex = (int16_t)(cur_ev.eventdat2 - ox);
                 tmp_e.ey = -28;
+                if (range_start != 0u && g_state.cur_loc > cur_ev.eventtime)
+                    tmp_e.ey += (int16_t)(g_state.cur_loc - cur_ev.eventtime);
             }
 
             if (g_state.small_enemy_adjust && tmp_e.size == 0u)
@@ -1722,9 +1724,9 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start)
         else
             e->ey += (int16_t)(e->eyc + bg_dy);
 
-        /* Off-screen cull (matching tyrian2.c:218-223: ey < -112 preserves d5=-84 rows!) */
+        /* Off-screen cull (matching tyrian2.c:218-223: -112 <= ey <= 190 frees slots promptly) */
         if ((uint16_t)(e->ex + 80) > (uint16_t)(PLAY_W + 200) ||
-            (uint16_t)(e->ey + 112) > (uint16_t)(PLAY_H + 152))
+            (uint16_t)(e->ey + 112) > (uint16_t)(PLAY_H + 118))
         {
             g_enemy_avail[i] = 1u;
             continue;
@@ -2428,33 +2430,15 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
                 return 0u;
         }
 
-        /* 3. Advance 3-layer scroll & cur_loc */
-        uint8_t m1 = g_state.back_move;
-        uint8_t m2 = g_state.back_move2;
-        uint8_t m3 = g_state.back_move3;
-        uint8_t m1_step = 0u;
-
+        /* 3. Compute this frame's vertical scroll step & fetch current strips
+         *    (scroll advances AFTER draw so BG1 & Ground/Top enemies stay in 0-px lockstep) */
+        fx.cur_m1_step = 0u;
         if (--g_state.map1_delay == 0u)
         {
             g_state.map1_delay = g_state.map1_delay_max;
-            m1_step = m1;
-            g_state.cur_loc += m1;
-            advance_scroll(&g_state.back_pos, &g_state.map_y, m1, 299u);
+            fx.cur_m1_step = g_state.back_move;
         }
-        else if (g_state.force_events && m1 == 0u)
-        {
-            g_state.cur_loc++;
-        }
-
-        if (--g_state.map2_delay == 0u)
-        {
-            g_state.map2_delay = g_state.map2_delay_max;
-            advance_scroll(&g_state.back_pos2, &g_state.map_y2, m2, 599u);
-        }
-
-        advance_scroll(&g_state.back_pos3, &g_state.map_y3, m3, 599u);
-        fx.cur_m1_step = m1_step;
-        fx.cur_m3_step = m3;
+        fx.cur_m3_step = g_state.back_move3;
 
         fetch_map_strips();
 
@@ -2541,6 +2525,23 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         blit_end_frame_finish();
         update_hud();
         step_palette_fx();
+
+        /* Advance 3-layer scroll & cur_loc after draw (exact lockstep with post-draw enemies) */
+        if (fx.cur_m1_step > 0u)
+        {
+            g_state.cur_loc += fx.cur_m1_step;
+            advance_scroll(&g_state.back_pos, &g_state.map_y, fx.cur_m1_step, 299u);
+        }
+        else if (g_state.force_events && g_state.back_move == 0u)
+        {
+            g_state.cur_loc++;
+        }
+        if (--g_state.map2_delay == 0u)
+        {
+            g_state.map2_delay = g_state.map2_delay_max;
+            advance_scroll(&g_state.back_pos2, &g_state.map_y2, g_state.back_move2, 599u);
+        }
+        advance_scroll(&g_state.back_pos3, &g_state.map_y3, fx.cur_m3_step, 599u);
 
         if (fx.level_timer_ticks > 0u && --fx.level_timer_ticks == 0u)
             event_jump(fx.level_timer_jump);
