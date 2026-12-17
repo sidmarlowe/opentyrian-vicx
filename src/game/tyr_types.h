@@ -185,7 +185,10 @@ typedef struct __attribute__((packed)) {
     uint8_t  alt_idx;
     uint8_t  next_idx;
     uint8_t  valid;
-    uint8_t  reserved[8];
+    uint8_t  origin_planet; /* 1..21 origin planet from ]G[ */
+    uint8_t  dest_planet;   /* 1..21 primary destination planet from ]G[ */
+    uint8_t  alt_planet;    /* 1..21 branch destination planet (0 = none) */
+    uint8_t  reserved[5];
 } tyr_mission_t;
 _Static_assert(sizeof(tyr_mission_t) == 80, "tyr_mission_t size mismatch");
 
@@ -356,6 +359,7 @@ typedef struct {
     uint8_t  armor_max;
     uint8_t  shield;
     uint8_t  shield_max;
+    uint8_t  shield_tpwr;
     uint8_t  shield_wait;
     uint8_t  shield_flash;
     uint8_t  invuln;

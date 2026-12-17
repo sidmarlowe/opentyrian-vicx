@@ -18,11 +18,11 @@ tyr_game_state_t g_state;
 tyr_player_t     g_player[2];
 tyr_save_file_t  g_save;
 tyr_enemy_t      g_enemies[TYR_MAX_ENEMIES];
-uint8_t          g_enemy_avail[TYR_MAX_ENEMIES];
+__attribute__((section(".staging"))) uint8_t g_enemy_avail[TYR_MAX_ENEMIES];
 tyr_pshot_t      g_pshots[TYR_MAX_PSHOTS];
-uint8_t          g_pshot_avail[TYR_MAX_PSHOTS];
+__attribute__((section(".staging"))) uint8_t g_pshot_avail[TYR_MAX_PSHOTS];
 tyr_eshot_t      g_eshots[TYR_MAX_ESHOTS];
-uint8_t          g_eshot_avail[TYR_MAX_ESHOTS];
+__attribute__((section(".staging"))) uint8_t g_eshot_avail[TYR_MAX_ESHOTS];
 tyr_explosion_t  g_explosions[TYR_MAX_EXPLOSIONS];
 
 /* Staging-area tables ($E000-$FFF0, right after dma_stage[193]) */
@@ -120,14 +120,13 @@ void tyr_apply_player_loadout(tyr_player_t *p)
     } u;
     tyr_get_ship(p->ship_id ? p->ship_id : 1u, &u.ship);
     p->ship_gr     = u.ship.shipgraphic;
-    p->armor_max   = (u.ship.dmg > 0u) ? u.ship.dmg : 10u;
+    p->armor_max   = u.ship.dmg;
     p->armor       = p->armor_max;
 
     tyr_get_shield(p->shield_id ? p->shield_id : 1u, &u.shld);
-    p->shield_max  = (uint8_t)(u.shld.mpwr * 2u);
-    if (p->shield_max > 28u) p->shield_max = 28u;
-    if (p->shield_max < 8u)  p->shield_max = 8u;
-    p->shield      = p->shield_max;
+    p->shield_max  = (uint8_t)(u.shld.mpwr << 1);
+    p->shield      = u.shld.mpwr;
+    p->shield_tpwr = u.shld.tpwr;
 
     tyr_get_power(p->power_id ? p->power_id : 1u, &u.pwr);
     p->power_max   = (uint8_t)(40u + u.pwr.power * 8u);
@@ -294,10 +293,10 @@ bool tyr_demo_step(int8_t *dx, int8_t *dy, bool *firing)
 
     *dx = 0;
     *dy = 0;
-    if (g_demo_keys & 0x01u) *dy = -4; /* UP */
-    if (g_demo_keys & 0x02u) *dy =  4; /* DOWN */
-    if (g_demo_keys & 0x04u) *dx = -4; /* LEFT */
-    if (g_demo_keys & 0x08u) *dx =  4; /* RIGHT */
+    if (g_demo_keys & 0x01u) *dy = -1; /* UP */
+    if (g_demo_keys & 0x02u) *dy =  1; /* DOWN */
+    if (g_demo_keys & 0x04u) *dx = -1; /* LEFT */
+    if (g_demo_keys & 0x08u) *dx =  1; /* RIGHT */
     *firing = (g_demo_keys & 0x10u) != 0u; /* FIRE */
     return true;
 }

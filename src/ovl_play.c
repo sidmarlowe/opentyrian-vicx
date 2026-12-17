@@ -38,8 +38,8 @@ static struct {
 } hud_st;
 /* Starfield (up to 32 stars in space levels) */
 #define STAR_COUNT 32u
-static uint8_t star_x[STAR_COUNT];
-static uint8_t star_y[STAR_COUNT];
+__attribute__((section(".staging"))) static uint8_t star_x[STAR_COUNT];
+__attribute__((section(".staging"))) static uint8_t star_y[STAR_COUNT];
 
 /* Compact pure-8-bit SoA list of on-screen shootable enemies for O(P*active) shot collision */
 #define TYR_TGT_MAX 48u
@@ -80,6 +80,7 @@ static struct {
     uint8_t  filter_fade_start;
     int8_t   filter_chg;
     uint8_t  fx_tick;
+    uint8_t  damage_rate;
 } fx;
 static int8_t filter_hue;
 static int8_t filter_hue_new;
@@ -97,7 +98,7 @@ typedef struct {
     uint8_t delay;
     uint8_t big;
 } rep_explosion_t;
-static rep_explosion_t rep_explosions[MAX_REP_EXPLOSIONS];
+__attribute__((section(".staging"))) static rep_explosion_t rep_explosions[MAX_REP_EXPLOSIONS];
 
 /* Static scratch structs (avoids soft-stack frame copies & indirect ptr loads on 6502) */
 static union {
@@ -718,6 +719,9 @@ SEC_OVL_PLAY static void apply_enemy_event(void)
 
     int16_t d1 = cur_ev.eventdat;
     int16_t d2 = cur_ev.eventdat2;
+    int8_t  d3 = cur_ev.eventdat3;
+    int8_t  d5 = cur_ev.eventdat5;
+    int8_t  d6 = cur_ev.eventdat6;
     bool d1_ok = (d1 != -99);
     bool d2_ok = (d2 != -99);
 
@@ -734,18 +738,18 @@ SEC_OVL_PLAY static void apply_enemy_event(void)
         case 19:
             if (d1_ok) e->exc = (int8_t)d1;
             if (d2_ok) e->eyc = (int8_t)d2;
-            if (cur_ev.eventdat6 == -99) e->fixedmovey = 0;
-            else if (cur_ev.eventdat6 != 0) e->fixedmovey = cur_ev.eventdat6;
-            if (cur_ev.eventdat5 > 0) e->enemycycle = (uint8_t)cur_ev.eventdat5;
+            if (d6 == -99) e->fixedmovey = 0;
+            else if (d6 != 0) e->fixedmovey = d6;
+            if (d5 > 0) e->enemycycle = (uint8_t)d5;
             break;
         case 20:
             if (d1_ok) set_enemy_accel((int8_t)d1, &e->excc);
             if (d2_ok) set_enemy_accel((int8_t)d2, &e->eycc);
-            if (cur_ev.eventdat5 > 0) e->enemycycle = (uint8_t)cur_ev.eventdat5;
-            if (cur_ev.eventdat6 > 0)
+            if (d5 > 0) e->enemycycle = (uint8_t)d5;
+            if (d6 > 0)
             {
-                e->ani       = (uint8_t)cur_ev.eventdat6;
-                e->animin    = (uint8_t)cur_ev.eventdat5;
+                e->ani       = (uint8_t)d6;
+                e->animin    = (uint8_t)d5;
                 e->animax    = 0u;
                 e->aniactive = 1u;
             }
@@ -771,10 +775,8 @@ SEC_OVL_PLAY static void apply_enemy_event(void)
         case 31:
             e->freq[0] = (uint8_t)d1;
             e->freq[1] = (uint8_t)d2;
-            e->freq[2] = (uint8_t)cur_ev.eventdat3;
-            e->eshotwait[0] = 1u;
-            e->eshotwait[1] = 1u;
-            e->eshotwait[2] = 1u;
+            e->freq[2] = (uint8_t)d3;
+            e->eshotwait[0] = e->eshotwait[1] = e->eshotwait[2] = 1u;
             break;
         case 45:
             if (g_state.game_mode == GMODE_STORY)
@@ -988,6 +990,11 @@ SEC_OVL_PLAY static void process_events(void)
             fx.filter_fade_start = (cur_ev.eventdat6 == 0) ? 1u : 0u;
             break;
 
+        case 46: /* Change difficulty / collision damageRate (tyrian2.c:4722) */
+            if (cur_ev.eventdat3 > 0)
+                fx.damage_rate = (uint8_t)cur_ev.eventdat3;
+            break;
+
         case 48: fx.bg2_opaque_all = 1u; break;
 
         case 49: case 50: case 51: case 52: /* Custom-graphic enemy/hazard spawns (Ep 2-4) */
@@ -1120,10 +1127,43 @@ SEC_OVL_PLAY static void aim_enemy_shot(uint8_t aim)
 }
 
 __attribute__((noinline))
+SEC_OVL_PLAY static void handle_magnet(int16_t x, int16_t y, uint8_t tid)
+{
+    int16_t dx  = (int16_t)(g_player[0].x - x);
+    uint8_t adx = uabs16_shr1(dx);
+    uint8_t ady = uabs16_shr1((int16_t)(g_player[0].y - y));
+    int8_t push = 0;
+    if (tid == 253u || tid == 254u) /* Left/Right ShortRange Magnet */
+    {
+        if (adx < 18u && ady < 14u)
+            push = (tid == 253u) ? 2 : -2;
+    }
+    else if (tid == 251u || g_state.difficulty > 1u) /* 251: Suck-O-Magnet, 255: RePulse */
+    {
+        if ((uint8_t)(adx + ady) < ((tid == 251u) ? 100u : 40u))
+            push = ((tid == 251u) == (dx > 0)) ? -2 : 2;
+    }
+    g_player[0].x_vel = (int8_t)(g_player[0].x_vel + push);
+}
+
+__attribute__((noinline))
 SEC_OVL_PLAY static void spawn_enemy_shot(int16_t x, int16_t y, uint8_t weapon_id)
 {
     if (weapon_id == 0u)
         return;
+    if (weapon_id >= 251u)
+    {
+        if (weapon_id == 252u)
+        {
+            if (y > 20)
+                spawn_explosion((int16_t)(x - 8), (int16_t)(y - 28), 0u);
+        }
+        else
+        {
+            handle_magnet(x, y, weapon_id);
+        }
+        return;
+    }
 
     tyr_get_weapon(weapon_id, &tmp_wpn);
 
@@ -1160,7 +1200,6 @@ SEC_OVL_PLAY static void damage_player(tyr_player_t *p, uint8_t dmg)
     if (!p->is_alive || p->invuln > 0u)
         return;
 
-    p->invuln = 12u;
     if (p->shield >= dmg)
     {
         p->shield = (uint8_t)(p->shield - dmg);
@@ -1316,18 +1355,29 @@ SEC_OVL_PLAY static void fire_weapon_id(tyr_player_t *p, uint16_t wpn_id,
     }
 }
 
-SEC_OVL_PLAY static void fire_weapon_port(tyr_player_t *p, uint8_t port_id,
-                                          uint8_t power_lvl, uint8_t mode,
-                                          uint8_t *repeat_ctr, uint8_t *multi_pos)
+__attribute__((noinline))
+SEC_OVL_PLAY static void fire_weapon_port(tyr_player_t *p, bool is_rear)
 {
-    if (port_id == 0u || *repeat_ctr > 0u)
+    uint8_t port_id, power_lvl, mode;
+    uint8_t *repeat, *multi_pos;
+    if (is_rear)
+    {
+        port_id = p->rear_port; power_lvl = p->rear_power; mode = p->rear_mode;
+        repeat = &p->rear_repeat; multi_pos = &p->rear_multipos;
+    }
+    else
+    {
+        port_id = p->front_port; power_lvl = p->front_power; mode = 0u;
+        repeat = &p->front_repeat; multi_pos = &p->front_multipos;
+    }
+    if (port_id == 0u || *repeat > 0u)
         return;
 
     tyr_get_weapon_port(port_id, &tmp_u.port);
     uint8_t lvl_idx = (power_lvl >= 1u && power_lvl <= 11u) ? (uint8_t)(power_lvl - 1u) : 0u;
     fire_sx = (int16_t)(p->x + 6);
     fire_sy = (int16_t)(p->y - 12);
-    fire_weapon_id(p, tmp_u.port.op[mode & 1u][lvl_idx], repeat_ctr, multi_pos);
+    fire_weapon_id(p, tmp_u.port.op[mode & 1u][lvl_idx], repeat, multi_pos);
 }
 
 __attribute__((noinline))
@@ -1782,11 +1832,12 @@ SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start)
             }
             else if (g_enemy_avail[i] == 0u && (e->flags & ENF_GROUND) == 0u)
             {
-                /* Flying enemy / air hazard collided with player: damage player + rammed enemy */
+                /* Flying enemy / air hazard collided with player (mainint.c:4784) */
                 if (g_player[hit].invuln == 0u)
                 {
-                    uint8_t cdmg = (e->armorleft < 4u) ? e->armorleft : 4u;
-                    if (cdmg == 0u) cdmg = 2u;
+                    uint8_t dr   = fx.damage_rate ? fx.damage_rate : 2u;
+                    uint8_t cdmg = (e->armorleft < dr) ? e->armorleft : dr;
+                    if (cdmg == 0u) cdmg = 1u;
                     damage_player(&g_player[hit], cdmg);
                     if (e->armorleft != 255u)
                         handle_enemy_hit(i, e, cdmg, (int16_t)(sx + 6), (int16_t)(e->ey + 7));
@@ -2037,15 +2088,33 @@ SEC_OVL_PLAY static void update_and_draw_stars(void)
 }
 
 __attribute__((noinline))
+SEC_OVL_PLAY static int8_t step_vel(int8_t v, int8_t d, uint8_t fmask)
+{
+    if ((fx.fx_tick & fmask) == 0u)
+    {
+        if (v < 0) v++;
+        else if (v > 0) v--;
+    }
+    v = (int8_t)(v + d);
+    if (v < -4) return -4;
+    if (v > 4)  return 4;
+    return v;
+}
+
+__attribute__((noinline))
 SEC_OVL_PLAY static void step_player_ship(tyr_player_t *pl, int8_t dx, int8_t dy)
 {
-    pl->x += dx;
-    pl->y += dy;
+    /* Authentic OpenTyrian momentum & friction (mainint.c:3775-3809) */
+    int8_t vx = step_vel(pl->x_vel, dx, 1u);
+    int8_t vy = step_vel(pl->y_vel, dy, 3u);
+    pl->x_vel = vx;
+    pl->y_vel = vy;
+    pl->x += (int16_t)(dx + vx);
+    pl->y += (int16_t)(dy + vy);
     if (pl->x < 4)   pl->x = 4;
     if (pl->x > 236) pl->x = 236;
     if (pl->y < 8)   pl->y = 8;
     if (pl->y > 152) pl->y = 152;
-    pl->x_vel = dx;
 
     if (pl->power_level < pl->power_max)
     {
@@ -2109,8 +2178,8 @@ SEC_OVL_PLAY static bool step_player_death(tyr_player_t *pl, int16_t respawn_x)
 __attribute__((noinline))
 SEC_OVL_PLAY static void joy_to_delta(uint8_t joy, int8_t *dx, int8_t *dy)
 {
-    *dx = (joy & JOY_LEFT) ? -4 : ((joy & JOY_RIGHT) ? 4 : 0);
-    *dy = (joy & JOY_UP)   ? -4 : ((joy & JOY_DOWN)  ? 4 : 0);
+    *dx = (joy & JOY_LEFT) ? -1 : ((joy & JOY_RIGHT) ? 1 : 0);
+    *dy = (joy & JOY_UP)   ? -1 : ((joy & JOY_DOWN)  ? 1 : 0);
 }
 
 __attribute__((noinline))
@@ -2383,25 +2452,23 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         {
             step_player_ship(&g_player[0], dx, dy);
 
-            /* Shield recharge */
-            if (g_player[0].shield < g_player[0].shield_max && g_player[0].power_level > 12u)
+            /* Shield recharge (authentic tpwr-scaled power cost every 15 ticks) */
+            uint8_t scost = (uint8_t)(g_player[0].shield_tpwr << 1);
+            if (g_player[0].shield < g_player[0].shield_max && g_player[0].power_level > scost)
             {
-                if (++g_player[0].shield_wait >= 14u)
+                if (++g_player[0].shield_wait >= 15u)
                 {
                     g_player[0].shield_wait = 0u;
                     g_player[0].shield++;
-                    g_player[0].power_level -= 4u;
+                    g_player[0].power_level = (uint8_t)(g_player[0].power_level - scost);
                 }
             }
 
             /* Fire weapons */
             if (firing)
             {
-                fire_weapon_port(&g_player[0], g_player[0].front_port, g_player[0].front_power, 0u,
-                                 &g_player[0].front_repeat, &g_player[0].front_multipos);
-                if (g_player[0].rear_port)
-                    fire_weapon_port(&g_player[0], g_player[0].rear_port, g_player[0].rear_power, g_player[0].rear_mode,
-                                     &g_player[0].rear_repeat, &g_player[0].rear_multipos);
+                fire_weapon_port(&g_player[0], false);
+                fire_weapon_port(&g_player[0], true);
             }
             if (fire_all || (!g_state.demo_mode && key_f5()))
                 fire_special_weapon(&g_player[0]);
@@ -2425,8 +2492,7 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
             joy_to_delta(j2, &dx2, &dy2);
             step_player_ship(&g_player[1], dx2, dy2);
             if (j2 & JOY_FIRE)
-                fire_weapon_port(&g_player[1], g_player[1].front_port, g_player[1].front_power, 0u,
-                                 &g_player[1].front_repeat, &g_player[1].front_multipos);
+                fire_weapon_port(&g_player[1], false);
         }
 
         /* Handle player death explosions, Arcade respawn, and Game Over */

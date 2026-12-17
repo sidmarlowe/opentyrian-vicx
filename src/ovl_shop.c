@@ -22,8 +22,8 @@
 
 #define TYR_BANK_SHOP_ICONS (TYR_BANK_NEWSH_BASE + 1u) /* newsh1.shp */
 
-static tyr_mission_t cur_mission;
-static tyr_cube_t    cur_cube;
+#define cur_mission (*(tyr_mission_t *)g_enemies)
+#define cur_cube    (*(tyr_cube_t *)((uint8_t *)g_enemies + sizeof(tyr_mission_t)))
 
 SEC_OVL_SHOP static void draw_shop_left_panel(void)
 {
@@ -311,7 +311,12 @@ SEC_OVL_SHOP static void run_datacubes(void)
 
 SEC_OVL_SHOP static void draw_save_slot_row(uint8_t i, uint8_t st, bool shadow)
 {
-    int16_t y = (int16_t)(42 + i * 22);
+    int16_t y = (int16_t)(38 + i * 20);
+    if (i >= TYR_SAVE_SLOTS)
+    {
+        tyr_draw_text(164, y, TYR_FONT_TINY, st, shadow, "Done");
+        return;
+    }
     char num[4] = { '#', (char)('1' + i), ':', '\0' };
     tyr_draw_text(164, y, TYR_FONT_TINY, st, shadow, num);
     if (g_save.slots[i].used)
@@ -322,6 +327,7 @@ SEC_OVL_SHOP static void draw_save_slot_row(uint8_t i, uint8_t st, bool shadow)
 
 SEC_OVL_SHOP static void run_save_slots(void)
 {
+    const uint8_t rows = (uint8_t)(TYR_SAVE_SLOTS + 1u);
     uint8_t sel = 0u;
     uint8_t prev_sel = 0u;
     bool full_draw = true;
@@ -336,9 +342,9 @@ SEC_OVL_SHOP static void run_save_slots(void)
             draw_shop_left_panel();
             tyr_draw_text(168, 12, TYR_FONT_SMALL, TYR_STYLE_GOLD, true, "Save Game");
 
-            for (uint8_t i = 0; i < TYR_SAVE_SLOTS; ++i)
+            for (uint8_t i = 0; i < rows; ++i)
                 draw_save_slot_row(i, (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER, true);
-            tyr_draw_text(164, 182, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "FIRE: SAVE   STOP: BACK");
+            tyr_draw_text(164, 184, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "FIRE: SAVE   STOP: BACK");
             blit_end_frame_flip();
             prev_sel = sel;
         }
@@ -353,11 +359,16 @@ SEC_OVL_SHOP static void run_save_slots(void)
 
         sys_wait_frame();
         uint8_t nav = ui_poll_nav();
-        if (nav & UI_UP)        { sel = (sel == 0u) ? (uint8_t)(TYR_SAVE_SLOTS - 1u) : (uint8_t)(sel - 1u); sid_play_sfx(SFX_CURSOR); }
-        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % TYR_SAVE_SLOTS); sid_play_sfx(SFX_CURSOR); }
-        else if (nav & UI_CANCEL) break;
+        if (nav & UI_UP)        { sel = (sel == 0u) ? (uint8_t)(rows - 1u) : (uint8_t)(sel - 1u); sid_play_sfx(SFX_CURSOR); }
+        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % rows); sid_play_sfx(SFX_CURSOR); }
+        else if (nav & UI_CANCEL) { sid_play_sfx(SFX_SPRING); break; }
         else if (nav & UI_OK)
         {
+            if (sel >= TYR_SAVE_SLOTS)
+            {
+                sid_play_sfx(SFX_SPRING);
+                break;
+            }
             shop_save_to_slot(sel);
             sid_play_sfx(SFX_ITEM);
             full_draw = true;
@@ -400,11 +411,16 @@ SEC_OVL_SHOP static uint16_t get_cat_item_info(uint8_t cat, uint8_t id, char *na
     return cost;
 }
 
-SEC_OVL_SHOP static void draw_cat_row(uint8_t cat, uint8_t row, uint8_t id, uint8_t st, bool shadow)
+SEC_OVL_SHOP static void draw_cat_row(uint8_t cat, uint8_t row, uint8_t id, bool is_done, uint8_t st, bool shadow)
 {
+    int16_t y = (int16_t)(34 + row * 14);
+    if (is_done)
+    {
+        tyr_draw_text(164, y, TYR_FONT_TINY, st, shadow, "Done");
+        return;
+    }
     char name[18];
     uint16_t cost = get_cat_item_info(cat, id, name);
-    int16_t y = (int16_t)(38 + row * 15);
     tyr_draw_text(164, y, TYR_FONT_TINY, st, shadow, name);
     tyr_draw_u32(274, y, TYR_FONT_TINY, st, cost);
 }
@@ -475,6 +491,7 @@ SEC_OVL_SHOP static void run_upgrade_category(uint8_t cat)
     if (n == 0u)
         return;
 
+    uint8_t rows = (uint8_t)(n + 1u);
     uint8_t sel = 0u;
     for (uint8_t i = 0; i < n; ++i)
         if (list[i] == equipped) { sel = i; break; }
@@ -491,8 +508,9 @@ SEC_OVL_SHOP static void run_upgrade_category(uint8_t cat)
             draw_shop_left_panel();
             tyr_draw_text(168, 12, TYR_FONT_SMALL, TYR_STYLE_GOLD, true, title);
 
-            for (uint8_t i = 0; i < n; ++i)
-                draw_cat_row(cat, i, list[i], (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER, true);
+            for (uint8_t i = 0; i < rows; ++i)
+                draw_cat_row(cat, i, (i < n) ? list[i] : 0u, (i >= n),
+                             (i == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER, true);
             tyr_draw_text(164, 184, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "FIRE: BUY   STOP: BACK");
             blit_end_frame_flip();
             prev_sel = sel;
@@ -500,19 +518,24 @@ SEC_OVL_SHOP static void run_upgrade_category(uint8_t cat)
         else if (prev_sel != sel)
         {
             blit_begin_frame();
-            draw_cat_row(cat, prev_sel, list[prev_sel], TYR_STYLE_SILVER, false);
-            draw_cat_row(cat, sel,      list[sel],      TYR_STYLE_GOLD,   false);
+            draw_cat_row(cat, prev_sel, (prev_sel < n) ? list[prev_sel] : 0u, (prev_sel >= n), TYR_STYLE_SILVER, false);
+            draw_cat_row(cat, sel,      (sel < n)      ? list[sel]      : 0u, (sel >= n),      TYR_STYLE_GOLD,   false);
             blit_end_frame_flip();
             prev_sel = sel;
         }
 
         sys_wait_frame();
         uint8_t nav = ui_poll_nav();
-        if (nav & UI_UP)        { sel = (sel == 0u) ? (uint8_t)(n - 1u) : (uint8_t)(sel - 1u); sid_play_sfx(SFX_CURSOR); }
-        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % n); sid_play_sfx(SFX_CURSOR); }
+        if (nav & UI_UP)        { sel = (sel == 0u) ? (uint8_t)(rows - 1u) : (uint8_t)(sel - 1u); sid_play_sfx(SFX_CURSOR); }
+        else if (nav & UI_DOWN) { sel = (uint8_t)((sel + 1u) % rows); sid_play_sfx(SFX_CURSOR); }
         else if (nav & UI_CANCEL) { sid_play_sfx(SFX_SPRING); break; }
         else if (nav & UI_OK)
         {
+            if (sel >= n)
+            {
+                sid_play_sfx(SFX_SPRING);
+                break;
+            }
             uint8_t id = list[sel];
             uint8_t cur_id = 0u;
             if (cat == 0u)      cur_id = p->ship_id;
@@ -660,6 +683,229 @@ SEC_OVL_SHOP static void run_upgrade_menu(void)
     }
 }
 
+/* Authentic OpenTyrian "Play Next Level" Planet Navigation Map (game_menu.c:1980-2185) */
+static const uint16_t nav_px[21] = {
+    200, 150, 240, 300, 270, 280, 320, 260, 220, 150, 160,
+    210,  80, 240, 220, 180, 310, 330, 150, 240, 200
+};
+static const uint8_t nav_py[21] = {
+     40,  90,  90,  80, 170,  30,  50, 130, 120, 150, 220,
+    200,  80,  50, 160,  10,  55,  55,  90,  90,  40
+};
+static const uint8_t nav_pgr[21] = {
+      4,   1,   2,   3,  20,  36,  52,  68,  84, 100, 116,
+    132, 151, 151, 151, 151,  52,  52,   1,   2,   4
+};
+static const uint8_t nav_pani[21] = {
+    1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1
+};
+static const uint8_t nav_hw[21] = {
+    14, 26, 18, 45,  6, 24,  3, 11, 14, 18, 25,
+     9, 18, 18, 18, 18,  3,  3, 26, 18, 14
+};
+static const uint8_t nav_hh[21] = {
+    11,  8,  5, 15,  5, 20,  3, 10, 11, 16, 22,
+     8, 16, 16, 16, 16,  3,  3,  8,  5, 11
+};
+static const char *const nav_pname[21] = {
+    "Tyrian", "Asteroid 1", "Asteroid 2", "Asteroid 3", "Soh Jin",
+    "Camanis", "Gryphon", "Savara", "Gyges", "Deliani", "Ixmucane",
+    "Torm", "Unknown", "Unknown", "Bonus", "Fleet", "Botany A",
+    "Botany B", "AstCity", "Gauntlet", "Skip It"
+};
+
+SEC_OVL_SHOP static void nav_draw_planet(uint8_t p_idx, int16_t nav_x, int16_t nav_y, uint8_t ani)
+{
+    int16_t tx = (int16_t)((int16_t)nav_px[p_idx] + 66 - nav_x - (int16_t)nav_hw[p_idx]);
+    int16_t ty = (int16_t)((int16_t)nav_py[p_idx] + 85 - nav_y - (int16_t)nav_hh[p_idx]);
+    if (tx > -7 && (tx + (int16_t)(nav_hw[p_idx] << 1)) < 170 && ty > 0 && ty < 160)
+    {
+        uint8_t spr = (uint8_t)(nav_pgr[p_idx] - 1u + (nav_pani[p_idx] ? ani : 0u));
+        blit_spr1(tx, ty, TYR_SPR1_PLANETS, spr);
+    }
+}
+
+SEC_OVL_SHOP static bool run_play_next_level(void)
+{
+    tyr_mission_t alt_m;
+    bool has_branch = false;
+    if (cur_mission.alt_idx != 0xFFu)
+    {
+        tyr_get_mission(g_state.episode, cur_mission.alt_idx, &alt_m);
+        has_branch = (alt_m.valid != 0u);
+    }
+
+    uint8_t org = (cur_mission.origin_planet >= 1u && cur_mission.origin_planet <= 21u)
+                ? (uint8_t)(cur_mission.origin_planet - 1u) : 0u;
+    uint8_t dest[2];
+    dest[0] = (cur_mission.dest_planet >= 1u && cur_mission.dest_planet <= 21u)
+            ? (uint8_t)(cur_mission.dest_planet - 1u) : org;
+    dest[1] = (cur_mission.alt_planet >= 1u && cur_mission.alt_planet <= 21u)
+            ? (uint8_t)(cur_mission.alt_planet - 1u) : dest[0];
+
+    uint8_t dest_cnt = has_branch ? 2u : 1u;
+    uint8_t rows     = (uint8_t)(dest_cnt + 1u); /* destinations + "Done" */
+    uint8_t sel      = 0u;
+
+    int16_t nav_x = (int16_t)nav_px[org];
+    int16_t nav_y = (int16_t)nav_py[org];
+    uint8_t p_ani = 0u, p_wait = 0u;
+    uint8_t cur_dot = 0u, dot_wait = 0u;
+
+    /* Switch to authentic Palette 17 (green radar grid + planets + gold/silver shop frame) */
+    vicx_load_palette_xram(TYR_PAL_BASE_XRAM + ((uint16_t)17u << 10));
+
+    bool launch = false;
+    for (;;)
+    {
+        uint8_t active_d = (sel < dest_cnt) ? dest[sel] : dest[0];
+        int16_t target_x = (int16_t)((int16_t)nav_px[org] - (int16_t)nav_hw[org]
+                                   + (int16_t)nav_px[active_d] - (int16_t)nav_hw[active_d]) >> 1;
+        int16_t target_y = (int16_t)((int16_t)nav_py[org] - (int16_t)nav_hh[org]
+                                   + (int16_t)nav_py[active_d] - (int16_t)nav_hh[active_d]) >> 1;
+        int16_t dx_nav = (int16_t)(target_x - nav_x);
+        int16_t dy_nav = (int16_t)(target_y - nav_y);
+        nav_x += (dx_nav > 1 || dx_nav < -1) ? (dx_nav >> 1) : dx_nav;
+        nav_y += (dy_nav > 1 || dy_nav < -1) ? (dy_nav >> 1) : dy_nav;
+
+        vicx_menu_copy_backdrop_to_screen();
+        blit_begin_frame();
+
+        /* Radar viewport background (19..135, 16..169) */
+        blit_fill_clip(19, 16, 117u, 154u, 2u);
+
+        /* Parallax green radar grid lines & bright intersections (game_menu.c:2103-2152) */
+        int16_t gx0 = (int16_t)(nav_x >> 1);
+        int16_t gy0 = (int16_t)(nav_y >> 1);
+        for (int16_t gx = 15; gx <= 300; gx += 15)
+        {
+            int16_t sx = (int16_t)(gx - gx0);
+            if (sx > 18 && sx < 135)
+            {
+                blit_fill_clip((int16_t)(sx + 1), 16, 1u, 154u, 1u);
+                blit_fill_clip(sx, 16, 1u, 154u, 5u);
+            }
+        }
+        for (int16_t gy = 15; gy <= 300; gy += 15)
+        {
+            int16_t sy = (int16_t)(gy - gy0);
+            if (sy > 15 && sy < 169)
+            {
+                blit_fill_clip(19, (int16_t)(sy + 1), 117u, 1u, 1u);
+                blit_fill_clip(19, sy, 117u, 1u, 5u);
+                for (int16_t gx = 15; gx <= 300; gx += 15)
+                {
+                    int16_t sx = (int16_t)(gx - gx0);
+                    if (sx > 18 && sx < 135)
+                        blit_fill_clip(sx, sy, 1u, 1u, 7u);
+                }
+            }
+        }
+
+        /* Dotted flight path(s) from origin to destination(s) (8 evenly-spaced nav dots) */
+        for (uint8_t d = 0; d < dest_cnt; ++d)
+        {
+            uint8_t dp = dest[d];
+            if (dp == org)
+                continue;
+            int16_t ox = (int16_t)nav_px[org];
+            int16_t oy = (int16_t)nav_py[org];
+            int16_t ddx = (int16_t)nav_px[dp] - ox;
+            int16_t ddy = (int16_t)nav_py[dp] - oy;
+            for (uint8_t k = 1u; k < 8u; ++k)
+            {
+                int16_t px = (int16_t)(ox + ((ddx * (int16_t)k) >> 3) - nav_x + 64);
+                int16_t py = (int16_t)(oy + ((ddy * (int16_t)k) >> 3) - nav_y + 83);
+                if (px > 18 && px < 134 && py > 16 && py < 166)
+                {
+                    uint8_t spr = (d == sel && k <= cur_dot) ? 30u : 29u;
+                    blit_spr1(px, py, TYR_SPR1_OPTIONS, spr);
+                }
+            }
+        }
+
+        /* Base planets 0..10 plus origin/destinations if > 10 */
+        for (uint8_t p = 0; p < 11u; ++p)
+            nav_draw_planet(p, nav_x, nav_y, p_ani);
+        for (uint8_t d = 0; d < dest_cnt; ++d)
+            if (dest[d] >= 11u) nav_draw_planet(dest[d], nav_x, nav_y, p_ani);
+        if (org >= 11u)
+            nav_draw_planet(org, nav_x, nav_y, p_ani);
+
+        /* Authentic navigation bezel overlay (OPTION_SHAPES[28], 191x201) */
+        blit_spr1(0, 0, TYR_SPR1_OPTIONS, 28u);
+
+        /* Right-side destination menu (clear of OPTION_SHAPES[28] curved bezel) */
+        tyr_draw_text(174, 12, TYR_FONT_SMALL, TYR_STYLE_GOLD, true, "Next Level");
+        for (uint8_t r = 0; r < rows; ++r)
+        {
+            uint8_t st = (r == sel) ? TYR_STYLE_GOLD : TYR_STYLE_SILVER;
+            const char *lbl = (r < dest_cnt) ? nav_pname[dest[r]] : "Done";
+            tyr_draw_text(174, (int16_t)(52 + r * 22), TYR_FONT_SMALL, st, true, lbl);
+        }
+        if (sel < dest_cnt)
+        {
+            const char *mname = (sel == 0u) ? cur_mission.name : alt_m.name;
+            tyr_draw_text(174, 146, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "MISSION:");
+            tyr_draw_text(174, 158, TYR_FONT_TINY, TYR_STYLE_GOLD, true, mname);
+        }
+        tyr_draw_text(174, 186, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "FIRE: GO   STOP: BACK");
+        blit_end_frame_flip();
+
+        if (++p_wait >= 4u)
+        {
+            p_wait = 0u;
+            if (++p_ani >= 15u) p_ani = 0u;
+        }
+        if (++dot_wait >= 5u)
+        {
+            dot_wait = 0u;
+            if (cur_dot < 8u) cur_dot++;
+            else              cur_dot = 0u;
+        }
+
+        sys_wait_frame();
+        uint8_t nav = ui_poll_nav();
+        if (nav & UI_UP)
+        {
+            sel = (sel == 0u) ? (uint8_t)(rows - 1u) : (uint8_t)(sel - 1u);
+            cur_dot = 0u;
+            sid_play_sfx(SFX_CURSOR);
+        }
+        else if (nav & UI_DOWN)
+        {
+            sel = (uint8_t)((sel + 1u) % rows);
+            cur_dot = 0u;
+            sid_play_sfx(SFX_CURSOR);
+        }
+        else if (nav & UI_CANCEL)
+        {
+            sid_play_sfx(SFX_SPRING);
+            break;
+        }
+        else if (nav & UI_OK)
+        {
+            if (sel >= dest_cnt)
+            {
+                sid_play_sfx(SFX_SPRING);
+                break;
+            }
+            sid_play_sfx(SFX_CLICK);
+            if (has_branch && sel == 1u)
+            {
+                g_state.mission_idx = cur_mission.alt_idx;
+                cur_mission = alt_m;
+            }
+            launch = true;
+            break;
+        }
+    }
+
+    vicx_menu_copy_backdrop_to_screen();
+    vicx_load_palette_xram(TYR_PAL_BASE_XRAM);
+    return launch;
+}
+
 SEC_OVL_SHOP_ENTRY uint8_t ovl_shop_run(void)
 {
     tyr_get_mission(g_state.episode, g_state.mission_idx, &cur_mission);
@@ -734,7 +980,7 @@ SEC_OVL_SHOP_ENTRY uint8_t ovl_shop_run(void)
         else if (nav & UI_OK)
         {
             sid_play_sfx(SFX_CLICK);
-            if (sel == 0u)      return APP_PLAY;
+            if (sel == 0u)      { if (run_play_next_level()) return APP_PLAY; full_draw = true; }
             else if (sel == 1u) { run_upgrade_menu(); full_draw = true; }
             else if (sel == 2u) { run_datacubes();    full_draw = true; }
             else if (sel == 3u) { run_save_slots();   full_draw = true; }

@@ -24,16 +24,16 @@ __basic_zp_size = __basic_zp_end - __basic_zp_start;
 MEMORY {
     zp           (rw)  : ORIGIN = __rc31 + 1, LENGTH = __basic_zp_end - (__rc31 + 1)
     ram          (rwx) : ORIGIN = 0x0801,     LENGTH = 0x3CFF
-    bssram       (rw)  : ORIGIN = 0xA000,     LENGTH = 0x3000
+    bssram       (rw)  : ORIGIN = 0xA400,     LENGTH = 0x2C00
     staging      (rw)  : ORIGIN = 0xE000,     LENGTH = 0x1FF0
 
     /* Overlay banks: upper 16 bits encode bank ID, lower 16 bits are runtime VMA $4500. */
-    ovl_menu     (rwx) : ORIGIN = 0x014500,   LENGTH = 0x5B00
-    ovl_shop     (rwx) : ORIGIN = 0x024500,   LENGTH = 0x5B00
-    ovl_play     (rwx) : ORIGIN = 0x034500,   LENGTH = 0x5B00
-    ovl_loader   (rwx) : ORIGIN = 0x044500,   LENGTH = 0x5B00
-    ovl_destruct (rwx) : ORIGIN = 0x054500,   LENGTH = 0x5B00
-    ovl_extras   (rwx) : ORIGIN = 0x064500,   LENGTH = 0x5B00
+    ovl_menu     (rwx) : ORIGIN = 0x014500,   LENGTH = 0x5F00
+    ovl_shop     (rwx) : ORIGIN = 0x024500,   LENGTH = 0x5F00
+    ovl_play     (rwx) : ORIGIN = 0x034500,   LENGTH = 0x5F00
+    ovl_loader   (rwx) : ORIGIN = 0x044500,   LENGTH = 0x5F00
+    ovl_destruct (rwx) : ORIGIN = 0x054500,   LENGTH = 0x5F00
+    ovl_extras   (rwx) : ORIGIN = 0x064500,   LENGTH = 0x5F00
 }
 
 INPUT(basic-header.o)

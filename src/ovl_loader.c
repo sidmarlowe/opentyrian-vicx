@@ -35,10 +35,9 @@ SEC_OVL_LOADER static void init_default_player(tyr_player_t *p, uint8_t ship_id,
     p->last_y       = 140;
     p->armor_max    = ship.dmg;
     p->armor        = ship.dmg;
-    p->shield_max   = (uint8_t)(shld.mpwr * 2u);
-    if (p->shield_max > 28u) p->shield_max = 28u;
-    if (p->shield_max < 10u) p->shield_max = 10u;
-    p->shield       = p->shield_max;
+    p->shield_max   = (uint8_t)(shld.mpwr << 1);
+    p->shield       = shld.mpwr;
+    p->shield_tpwr  = shld.tpwr;
     p->is_alive     = 1u;
     p->ship_id      = ship_id;
     p->ship_gr      = ship.shipgraphic;
@@ -361,9 +360,11 @@ SEC_OVL_LOADER_ENTRY bool ovl_loader_load_level(uint8_t episode, uint8_t lvl_num
         tyr_apply_player_loadout(&g_player[0]);
         g_player[0].x = g_state.two_player ? 88 : 120;
         g_player[0].y = 140;
+        g_player[0].x_vel = 0;
+        g_player[0].y_vel = 0;
         g_player[0].is_alive = 1u;
         g_player[0].exploding_ticks = 0u;
-        g_player[0].invuln = 60u;
+        g_player[0].invuln = 100u;
         g_player[0].shield_flash = 0u;
         if (g_player[0].lives == 0u)
             g_player[0].lives = (g_state.game_mode == GMODE_STORY) ? 1u : 3u;

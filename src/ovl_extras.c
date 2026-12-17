@@ -28,7 +28,7 @@ typedef struct __attribute__((packed)) {
     char    text[47];
 } tyr_credit_line_t;
 
-static tyr_song_entry_t juk_cache[JUK_VISIBLE_ROWS];
+#define juk_cache ((tyr_song_entry_t *)g_enemies)
 static uint8_t          juk_bar[6];
 
 SEC_OVL_EXTRAS static void fmt_two_digits(char *dst, uint8_t v)

@@ -287,6 +287,9 @@ def parse_episode_missions(data_dir: Path, ep: int, level_count: int):
 
     missions = []
     cur_cubes = []
+    cur_origin = 1
+    cur_dest1 = 1
+    cur_dest2 = 0
     shop = {
         "Ship": [1],
         "WeapF": [1, 2, 15],
@@ -315,6 +318,12 @@ def parse_episode_missions(data_dir: Path, ep: int, level_count: int):
             nums = parse_ints(s[3:].split())
             if len(nums) >= 2:
                 cur_cubes = nums[1:5]
+        elif s.startswith("]G["):
+            nums = parse_ints(s[3:].split())
+            if len(nums) >= 3:
+                cur_origin = nums[0] if 1 <= nums[0] <= 21 else 1
+                cur_dest1  = nums[2] if 1 <= nums[2] <= 21 else cur_origin
+                cur_dest2  = nums[4] if (nums[1] >= 2 and len(nums) >= 5 and 1 <= nums[4] <= 21) else 0
         elif s.startswith("]I["):
             in_shop = True
             sec_id += 1
@@ -366,6 +375,9 @@ def parse_episode_missions(data_dir: Path, ep: int, level_count: int):
                 "opt_right": pad(shop["Opt2"], 6),
                 "alt_idx": 0xFF,
                 "next_idx": 0xFF,
+                "origin_planet": cur_origin,
+                "dest_planet": cur_dest1,
+                "alt_planet": cur_dest2,
             })
             if len(missions) >= MAX_MISSIONS_PER_EP:
                 break
@@ -1177,7 +1189,10 @@ def pack_into_reu(data_dir: Path, reu: bytearray, build_dir: Path, write_preview
                 rec.append(m["alt_idx"])              # +69
                 rec.append(m["next_idx"])             # +70
                 rec.append(1)                         # +71 valid
-                rec.extend(bytes(8))                  # +72..79 reserved
+                rec.append(m["origin_planet"] & 0xFF) # +72 origin_planet
+                rec.append(m["dest_planet"] & 0xFF)   # +73 dest_planet
+                rec.append(m["alt_planet"] & 0xFF)    # +74 alt_planet
+                rec.extend(bytes(5))                  # +75..79 reserved
                 assert len(rec) == 80
                 missions_blob.extend(rec)
                 total_missions += 1
