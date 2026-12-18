@@ -2,22 +2,26 @@
 
 A Commodore 64 Ultimate / **VIC-X** port of [OpenTyrian](https://github.com/opentyrian/opentyrian) (the open-source GPL-2.0 port of *Tyrian 2.1*), reusing the original 320×200 256-color artwork and porting all four episodes, game modes, audio, and bonus features.
 
+## Download
+
+Grab the latest ready-to-run release (`opentyrian.prg`, `opentyrian.reu`, and `opentyrian.mgl`) from the **[Releases page](https://github.com/sidmarlowe/opentyrian-vicx/releases/latest)**.
+
 ## Features
 
-- **All 4 Episodes (62 Levels)** across Story (Full Game), 1P Arcade, 2P Co-op Arcade, and Super Arcade modes, with both item/enemy databases (Episodes 1–3 `tyrian.hdt` and Episode 4), live left/right sidekicks, rear weapon mode switching, Special Weapons (`case 82`), authentic lives/respawn/Game Over flow, Mission Debrief (Destruction % & Bonus Credits) with branching level selection, custom-graphic spawns (`case 49–52`), boss-wave progression & countdown events, in-level radio warning banners, and in-game Pause.
-- **Authentic 256-Color Artwork & Hardware FX**: Original 264×184 playfield with 3-layer parallax scrolling, 50%-dithered parallax ship shadow, electric shield-hit/invulnerability visuals, Layer 1 `TILE8` HUD sidebar (live Score, Lives, Shield/Armor/Power gauges, Front/Rear weapon power bars, Rear Mode LEDs, Boss HP bar, and toggleable FPS readout), VIC-X hardware palette color filters/lightning flashes (`case 44`) and environment/weather smoothies (`case 64`), end-of-level ship warp-out, 24×28 background tiles, 12×14 / 24×28 sprites, explosions, and metallic bitmap fonts.
-- **Ship Upgrade Shop & Data Cubes**: Full intermission shop with Shield halo & weapon/sidekick preview bay (ships, front/rear weapons + Lv 1–11 power upgrades, left/right sidekicks, shields, generators), readable Data Cubes (`cubetxt1..4.dat`), High Score pilot name entry, and 6 persistent save slots (`TYRIAN.SAV` via UCI with XRAM fallback).
-- **SID Music & Synthesized SFX**: Offline OPL2-to-SID converter (`tools/lds2sid.py`) for all 41 `music.mus` tracks, 50 Hz IRQ-driven streamer with Single-SID (`$D400`) default and optional Dual-SID (`$D400` + `$D420`) mode, 29 synthesized SID SFX patches (zero `$D418` digis), and an interactive **Jukebox** with real-time 6-voice visualizer.
+- **All 4 Episodes (62 Levels)** across Story (Full Game), 1P Arcade, 2P Co-op Arcade, and Super Arcade modes, with both item/enemy databases (Episodes 1–3 `tyrian.hdt` and Episode 4), live left/right sidekicks, rear weapon mode switching, Special Weapons (`case 82`), authentic flight/shield/damage physics, special magnet/repulsor turrets (`251`–`255`), authentic `dlevel == -1` destroyed-structure ruins, lives/respawn/Game Over flow, Mission Debrief (Destruction % & Bonus Credits) with branching level selection, custom-graphic spawns (`case 49–52`), boss-wave progression & countdown events, in-level radio warning banners, and in-game Pause.
+- **Authentic 256-Color Artwork & Hardware FX**: Original 264×184 playfield with 3-layer parallax scrolling, 50%-dithered parallax ship shadow, electric shield-hit/invulnerability visuals, Layer 1 `TILE8` HUD sidebar (live Score, Lives, Shield/Armor/Power gauges, Front/Rear weapon power bars, Rear Mode LEDs, Sidekick status icons, Boss HP bar, and toggleable FPS readout), VIC-X hardware palette color filters/lightning flashes (`case 44`) and environment/weather smoothies (`case 64`), end-of-level ship warp-out, 24×28 background tiles, 12×14 / 24×28 sprites, explosions, and metallic bitmap fonts.
+- **Ship Upgrade Shop, Planet Navigation Map & Data Cubes**: Full intermission shop with Shield halo & weapon/sidekick preview bay (ships, front/rear weapons + Lv 1–11 power upgrades, left/right sidekicks, shields, generators), interactive **Play Next Level** Planet Navigation Map with animated routes and branching destinations, authentic per-character palette Data Cubes (`cubetxt1..4.dat`), High Score pilot name entry, and 6 persistent save slots (`TYRIAN.SAV` via UCI with XRAM fallback).
+- **SID Music & Synthesized SFX**: Offline OPL2-to-SID converter (`tools/lds2sid.py`) for all 41 `music.mus` tracks, 50 Hz IRQ-driven streamer with Dual-SID (`$D400` + `$D420`) default and Single-SID (`$D400`) option, 29 synthesized SID SFX patches (zero `$D418` digis), and an interactive **Jukebox** with real-time 6-voice visualizer.
 - **Destruct! Minigame**: Scorched-Earth artillery game with 5 modes (`5-Card War`, `Traditional`, `Heli Assault`, `Heli Defense`, `Outgunned`), 1P vs CPU AI or 2P head-to-head, 10 weapons, wind/gravity fixed-point ballistics, and destructible 320×200 terrain.
 - **Extras & Demos**: Tear-free scrolling Credits (`tyrian.cdt`), full-screen 111-frame Episode 3 Ending FMV (`tyrend.anm`), and authentic `demo.1..5` playback (both via menu and Title Screen idle attract mode).
 - **PAL & NTSC Support**: Automatic 50 Hz / 60 Hz detection with fixed-point 35 Hz logical tick pacing and VBlank-synchronized double-buffer flips.
 
 ## Target Hardware
 
-- **VIC-X v1** graphics extension (128 KB VRAM, 320×200 256-color palette, 2D DMA blitter with VRAM descriptor lists, tile/bitmap layers).
-- **16 MB REU (XRAM)** holding all pre-decoded artwork, level maps, databases, streamed SID audio, ending FMV frames, and 6 swappable 22.5 KB code overlays (`$4600–$9FFF`).
+- **VIC-X** graphics extension (Core 0.1.3+, 128 KB VRAM, 320×200 256-color palette, 2D DMA blitter with VRAM descriptor lists, tile/bitmap layers).
+- **16 MB REU (XRAM)** holding all pre-decoded artwork, level maps, databases, streamed SID audio, ending FMV frames, and 6 swappable 23.75 KB code overlays (`$4500–$A3FF`).
 - **C64 Ultimate Turbo** (`$D031` / `$D030`) for full-speed gameplay.
-- **SID** (`$D400`), with optional **Dual-SID** (`$D420`) toggleable in Options or Jukebox.
+- **SID** (`$D400`), with **Dual-SID** (`$D420`) enabled by default and toggleable to Single-SID in Options or Jukebox.
 - **Ultimate Command Interface (UCI)** for auto-loading `opentyrian.reu` and persisting `TYRIAN.SAV`.
 
 ## Controls
@@ -48,7 +52,7 @@ python build.py --check --ntsc --turbo # run the headless check in NTSC mode
 ```
 
 Build outputs in `build/`:
-- `opentyrian.prg` — resident core (~18 KB)
+- `opentyrian.prg` — resident core (~15.6 KB)
 - `opentyrian.reu` — 16 MB REU image containing all 6 overlays and packed game assets
 - `opentyrian.mgl` — MiSTer launcher manifest
 
@@ -80,4 +84,4 @@ x64sc -vicx -u64turbo 2 -u64speed 48 +u64badlines -reu -reusize 16384 -reuimage 
 
 ## License
 
-GPL-2.0-or-later (see [COPYING](COPYING)). C64 Ultimate / VIC-X port `Copyright (C) 2026 Sid Marlowe`. Derived from OpenTyrian (`Copyright (C) The OpenTyrian Development Team`). Original *Tyrian 2.1* data files are released under their own freeware license and are not distributed with this repository.
+GPL-2.0-or-later (see [COPYING](COPYING)). C64 Ultimate / VIC-X port `Copyright (C) 2026 Sid Marlowe`. Derived from OpenTyrian (`Copyright (C) The OpenTyrian Development Team`). Original *Tyrian 2.1* data files are released as freeware by Jason Emery / Eclipse Productions under their own license; raw data files are not committed to this repository, while pre-built release downloads bundle the converted REU image for convenience.
