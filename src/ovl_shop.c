@@ -752,8 +752,10 @@ SEC_OVL_SHOP static bool run_play_next_level(void)
     uint8_t p_ani = 0u, p_wait = 0u;
     uint8_t cur_dot = 0u, dot_wait = 0u;
 
-    /* Switch to authentic Palette 17 (green radar grid + planets + gold/silver shop frame) */
-    vicx_load_palette_xram(TYR_PAL_BASE_XRAM + ((uint16_t)17u << 10));
+    /* True menu double-buffer ($00000 <-> $10000) so the animated radar map,
+     * rotating planets, and bezel never flicker or tear on the live front buffer. */
+    vicx_menu_double_buf(true);
+    bool pal_loaded = false;
 
     bool launch = false;
     for (;;)
@@ -768,7 +770,8 @@ SEC_OVL_SHOP static bool run_play_next_level(void)
         nav_x += (dx_nav > 1 || dx_nav < -1) ? (dx_nav >> 1) : dx_nav;
         nav_y += (dy_nav > 1 || dy_nav < -1) ? (dy_nav >> 1) : dy_nav;
 
-        vicx_menu_copy_backdrop_to_screen();
+        /* Draw entire frame onto the OFF-SCREEN VRAM buffer, then flip atomically at VBlank */
+        vicx_menu_load_pic(1u, vicx_cur_back_buf() != 0u, false);
         blit_begin_frame();
 
         /* Radar viewport background (19..135, 16..169) */
@@ -850,7 +853,15 @@ SEC_OVL_SHOP static bool run_play_next_level(void)
             tyr_draw_text(174, 158, TYR_FONT_TINY, TYR_STYLE_GOLD, true, mname);
         }
         tyr_draw_text(174, 186, TYR_FONT_TINY, TYR_STYLE_SILVER, true, "FIRE: GO   STOP: BACK");
-        blit_end_frame_flip();
+        blit_end_frame_finish();
+        sys_wait_frame();
+        blit_flip_front();
+        if (!pal_loaded)
+        {
+            /* Switch to authentic Palette 17 right at the first VBlank flip */
+            pal_loaded = true;
+            vicx_load_palette_xram(TYR_PAL_BASE_XRAM + ((uint16_t)17u << 10));
+        }
 
         if (++p_wait >= 4u)
         {
@@ -864,7 +875,6 @@ SEC_OVL_SHOP static bool run_play_next_level(void)
             else              cur_dot = 0u;
         }
 
-        sys_wait_frame();
         uint8_t nav = ui_poll_nav();
         if (nav & UI_UP)
         {
@@ -901,8 +911,22 @@ SEC_OVL_SHOP static bool run_play_next_level(void)
         }
     }
 
-    vicx_menu_copy_backdrop_to_screen();
-    vicx_load_palette_xram(TYR_PAL_BASE_XRAM);
+    if (!launch)
+    {
+        /* Restore clean shop Pic #1 into both VRAM buffers, Layer 0 -> $00000, and Palette 0 */
+        bool back_is_1 = (vicx_cur_back_buf() != 0u);
+        vicx_menu_load_pic(1u, back_is_1, false);
+        sys_wait_frame();
+        vicx_set_layer0_bitmap8(back_is_1 ? VRAM_MENU_BACKDROP : VRAM_MENU_SCREEN, 320u);
+        vicx_load_palette_xram(TYR_PAL_BASE_XRAM);
+        vicx_menu_load_pic(1u, !back_is_1, false);
+        if (back_is_1)
+        {
+            sys_wait_frame();
+            vicx_set_layer0_bitmap8(VRAM_MENU_SCREEN, 320u);
+        }
+    }
+    vicx_menu_double_buf(false);
     return launch;
 }
 
