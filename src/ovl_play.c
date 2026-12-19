@@ -616,9 +616,9 @@ SEC_OVL_PLAY static int8_t spawn_event_enemy_ofs(uint8_t type_ofs, uint8_t range
 
             if (cur_ev.eventdat2 != -99)
             {
-                int16_t ox = (range_start == 50u && !fx.bg3_x1)
-                    ? (int16_t)((int16_t)g_state.lvl.map_x3 * 24 + 42)
-                    : (int16_t)((int16_t)(g_state.lvl.map_x - 1u) * 24 + ((range_start != 0u) ? 12 : 0));
+                bool bg3 = (range_start == 50u && !fx.bg3_x1);
+                int16_t mx = bg3 ? (int16_t)g_state.lvl.map_x3 : (int16_t)(g_state.lvl.map_x - 1u);
+                int16_t ox = (int16_t)(mx * 24 + (bg3 ? 42 : ((range_start != 0u) ? 12 : 0)));
                 tmp_e.ex = (int16_t)(cur_ev.eventdat2 - ox);
                 tmp_e.ey = -28;
                 if (range_start == 50u && fx.bg3_x1b)
@@ -1503,13 +1503,15 @@ SEC_OVL_PLAY static void handle_enemy_hit(uint8_t i, tyr_enemy_t *e,
         if (explode_enemy_part(ej, ej->explonum, 0))
             played_big = true;
 
-        /* Authentic dlevel == -1 ruin replacement (112 bunkers, turrets & arch claws):
-         * swap into non-shootable, non-firing destroyed scenery (edgr) instead of deleting! */
-        if (ej->edlevel == -1 && ej->edgr > 0u)
+        /* Authentic dlevel == -1 ruin replacement (tyrian2.c:1549):
+         * ONLY when link_id == lj (direct/same-link kill); clear edlevel=0 while keeping
+         * linknum intact so killing a parent boss later removes all charred child turrets! */
+        if (ej->edlevel == -1 && link_id == lj && ej->edgr > 0u)
         {
+            ej->edlevel      = 0;
+            ej->armorleft    = 0u;
             g_enemy_avail[j] = 2u;
             ej->flags       |= ENF_EDAMAGED;
-            ej->linknum      = 0u;
             ej->freq[0] = ej->freq[1] = ej->freq[2] = 0u;
         }
         else
