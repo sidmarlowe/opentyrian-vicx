@@ -81,6 +81,8 @@ static struct {
     int8_t   filter_chg;
     uint8_t  fx_tick;
     uint8_t  damage_rate;
+    uint8_t  bg3_x1;
+    uint8_t  bg3_x1b;
 } fx;
 static int8_t filter_hue;
 static int8_t filter_hue_new;
@@ -614,9 +616,16 @@ SEC_OVL_PLAY static int8_t spawn_event_enemy_ofs(uint8_t type_ofs, uint8_t range
 
             if (cur_ev.eventdat2 != -99)
             {
-                int16_t ox = (int16_t)((int16_t)(g_state.lvl.map_x - 1u) * 24 + ((range_start != 0u) ? 12 : 0));
+                int16_t ox = (range_start == 50u && !fx.bg3_x1)
+                    ? (int16_t)((int16_t)g_state.lvl.map_x3 * 24 + 42)
+                    : (int16_t)((int16_t)(g_state.lvl.map_x - 1u) * 24 + ((range_start != 0u) ? 12 : 0));
                 tmp_e.ex = (int16_t)(cur_ev.eventdat2 - ox);
                 tmp_e.ey = -28;
+                if (range_start == 50u && fx.bg3_x1b)
+                {
+                    tmp_e.ex -= 6;
+                    tmp_e.ey += 4;
+                }
                 if (range_start != 0u && g_state.cur_loc > cur_ev.eventtime)
                     tmp_e.ey += (int16_t)(g_state.cur_loc - cur_ev.eventtime);
             }
@@ -1029,6 +1038,10 @@ SEC_OVL_PLAY static void process_events(void)
             }
             break;
 
+        case 65: /* Background 3 & Top Enemies use BG1 X-offset (tyrian2.c:4852) */
+            fx.bg3_x1 = (cur_ev.eventdat == 0) ? 1u : 0u;
+            break;
+
         case 66: /* Skip events if difficulty <= eventdat */
             if (g_state.difficulty <= (uint8_t)cur_ev.eventdat)
                 g_state.event_loc += (uint16_t)cur_ev.eventdat2;
@@ -1059,6 +1072,10 @@ SEC_OVL_PLAY static void process_events(void)
                 event_jump((uint16_t)cur_ev.eventdat);
             break;
         }
+
+        case 72: /* Background 3 Top Enemies fine offset (tyrian2.c:4900) */
+            fx.bg3_x1b = (cur_ev.eventdat == 1) ? 1u : 0u;
+            break;
 
         case 73: fx.sky_enemy_over_all = (cur_ev.eventdat == 1) ? 1u : 0u; break;
 
@@ -1707,7 +1724,8 @@ SEC_OVL_PLAY static void step_enemy_accel(tyr_enemy_t *e)
 __attribute__((noinline))
 SEC_OVL_PLAY static void update_and_draw_enemies(uint8_t range_start)
 {
-    uint8_t layer_x_ofs = (range_start == 0u) ? map_x2_ofs : map_x1_ofs;
+    uint8_t layer_x_ofs = (range_start == 0u) ? map_x2_ofs
+                        : ((range_start == 50u) ? map_x3_ofs : map_x1_ofs);
     int8_t  bg_dy       = (range_start == 0u) ? 0
                         : ((range_start == 50u) ? (int8_t)fx.cur_m3_step : (int8_t)fx.cur_m1_step);
     uint8_t range_end = (uint8_t)(range_start + 25u);
@@ -2480,9 +2498,9 @@ SEC_OVL_PLAY_ENTRY uint8_t ovl_play_mission(void)
         uint8_t span  = (px <= 12u) ? 224u : (uint8_t)(236u - px); /* 0..224 */
         uint8_t tempW = (uint8_t)(((uint16_t)span * 82u) >> 8);    /* 0..71 */
         if (tempW > 71u) tempW = 71u;
-        map_x3_ofs = tempW;
         map_x2_ofs = (uint8_t)(((uint16_t)tempW * 171u) >> 8);
         map_x1_ofs = (uint8_t)(map_x2_ofs >> 1);
+        map_x3_ofs = fx.bg3_x1 ? map_x1_ofs : tempW;
         g_state.map_x_ofs = (int16_t)map_x1_ofs;
 
         if (g_state.two_player && g_player[1].is_alive)
